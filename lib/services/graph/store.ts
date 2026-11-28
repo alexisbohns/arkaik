@@ -219,6 +219,19 @@ const LISTED_SCOPE = `(
                 and s.provider_account_id = $2::text)
 )`;
 
+/**
+ * Who invited the reader: the inviting user's CURRENT `users.name`, or a fixed
+ * fallback when they have none. Never an email, never `owners.name` (frozen at
+ * creation, may be an email). One expression, shared by the listing and the
+ * access route, so the two can never name the inviter differently. It reads the
+ * project as `p` and the reader's GitHub account id as `$2`.
+ */
+const SHARED_BY_SQL = `(select coalesce(nullif(inviter.name, ''), 'another Arkaik user')
+               from project_shares s
+               join users inviter on inviter.id = s.invited_by
+              where s.project_id = p.id and s.provider = 'github'
+                and s.provider_account_id = $2::text)`;
+
 export async function listProjects(access: ReadAccess): Promise<GraphProjectSummary[]> {
   // Counts come from the snapshot rather than a stored column: derived at read
   // time they cannot drift from the graph, and it needs no extra column to keep
@@ -241,11 +254,7 @@ export async function listProjects(access: ReadAccess): Promise<GraphProjectSumm
             coalesce(jsonb_array_length(p.snapshot->'nodes'), 0) as node_count,
             coalesce(jsonb_array_length(p.snapshot->'edges'), 0) as edge_count,
             case when p.owner_id = any($1::text[]) then 'owner' else 'viewer' end as access,
-            (select coalesce(nullif(inviter.name, ''), 'another Arkaik user')
-               from project_shares s
-               join users inviter on inviter.id = s.invited_by
-              where s.project_id = p.id and s.provider = 'github'
-                and s.provider_account_id = $2::text) as shared_by
+            ${SHARED_BY_SQL} as shared_by
        from graph_projects p
       where ${LISTED_SCOPE} and p.archived_at is null
       order by p.updated_at desc`,
@@ -444,6 +453,21 @@ export async function projectAccess(
   );
   if (rows.length === 0) return null;
   return rows[0].is_owner ? "owner" : "viewer";
+}
+
+/**
+ * The name a reader sees for whoever shared `projectId` with them — the same
+ * rule `listProjects` applies. Null when no share addresses that GitHub account
+ * (an owner, a stranger, a token). Only meaningful after `projectAccess`
+ * answered "viewer".
+ */
+export async function projectSharedBy(projectId: string, githubAccountId: string | null): Promise<string | null> {
+  if (githubAccountId === null) return null;
+  const { rows } = await query<{ shared_by: string | null }>(
+    `select ${SHARED_BY_SQL} as shared_by from graph_projects p where p.id = $1`,
+    [projectId, githubAccountId],
+  );
+  return rows[0]?.shared_by ?? null;
 }
 
 function toValidators(row: ValidatorColumns): ProjectValidators {

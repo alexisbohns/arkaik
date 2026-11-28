@@ -521,6 +521,189 @@ async function main() {
     check("owner: POST mutations on PW is still 200", ownerWrite.status === 200, String(ownerWrite.status));
     check("owner: the write moved the state", (await state()) !== before);
 
+    // --- share management: invite by GitHub username, revoke, access -------
+    const users = api.users;
+    const normOk = [
+      ["@ShareReader ", "ShareReader"],
+      ["  octocat", "octocat"],
+      ["a-b", "a-b"],
+      ["a", "a"],
+    ];
+    for (const [raw, want] of normOk) {
+      check(`normalizeGithubLogin(${JSON.stringify(raw)}) is ${want}`, users.normalizeGithubLogin(raw) === want, String(users.normalizeGithubLogin(raw)));
+    }
+    for (const raw of ["bad login!", "", "@", "-a", "a-", "a--b", "a".repeat(40), "@@a", "a b"]) {
+      check(`normalizeGithubLogin(${JSON.stringify(raw)}) is null`, users.normalizeGithubLogin(raw) === null, String(users.normalizeGithubLogin(raw)));
+    }
+
+    const realFetch = globalThis.fetch;
+    const GH = {
+      sharereader: { id: 9200002, login: "ShareReader" },
+      shareowner: { id: 9200001, login: "ShareOwner" },
+    };
+    const fetchCalls = [];
+    globalThis.fetch = async (input, init) => {
+      const u = String(input);
+      fetchCalls.push({ url: u, init });
+      const login = decodeURIComponent(u.split("/users/")[1] ?? "").toLowerCase();
+      if (login === "boom") throw new Error("network down");
+      const hit = GH[login];
+      if (!hit) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+      return new Response(JSON.stringify(hit), { status: 200 });
+    };
+    try {
+      const lookupHit = await users.lookupGithubUser("ShareReader");
+      check("lookupGithubUser resolves a login to GitHub's id and casing", lookupHit.ok === true && lookupHit.id === "9200002" && lookupHit.login === "ShareReader", JSON.stringify(lookupHit));
+      const lastCall = fetchCalls[fetchCalls.length - 1];
+      check("lookupGithubUser hits api.github.com/users/{login}", lastCall.url === "https://api.github.com/users/ShareReader", lastCall.url);
+      check(
+        "lookupGithubUser sends the Accept and User-Agent headers",
+        lastCall.init.headers.Accept === "application/vnd.github+json" && lastCall.init.headers["User-Agent"] === "arkaik",
+        JSON.stringify(lastCall.init.headers),
+      );
+      check("lookupGithubUser sends no Authorization without GITHUB_TOKEN", !("Authorization" in lastCall.init.headers));
+      process.env.GITHUB_TOKEN = "tok-test";
+      await users.lookupGithubUser("ShareReader");
+      check("lookupGithubUser sends a bearer when GITHUB_TOKEN is set", fetchCalls[fetchCalls.length - 1].init.headers.Authorization === "Bearer tok-test");
+      delete process.env.GITHUB_TOKEN;
+      const lookup404 = await users.lookupGithubUser("nobody");
+      check("lookupGithubUser maps 404 to not_found", lookup404.ok === false && lookup404.reason === "not_found", JSON.stringify(lookup404));
+      const lookupNet = await users.lookupGithubUser("boom");
+      check("lookupGithubUser maps a network error to unavailable", lookupNet.ok === false && lookupNet.reason === "unavailable", JSON.stringify(lookupNet));
+      const lookup500 = await users.lookupGithubUser("x", async () => new Response("", { status: 503 }));
+      check("lookupGithubUser maps a non-404 failure to unavailable", lookup500.ok === false && lookup500.reason === "unavailable", JSON.stringify(lookup500));
+
+      const SO = await seedUser(client, "owner");
+      const SR = await seedUser(client, "reader");
+      const SX = await seedUser(client, "stranger");
+      for (const u of [SO, SR, SX]) await owners.resolveOwnerIds(u);
+      await client.query(
+        `insert into accounts ("userId", type, provider, "providerAccountId")
+         values ($1, 'oauth', 'github', '9200001'), ($2, 'oauth', 'github', '9200002')`,
+        [SO, SR],
+      );
+      const SP = await createFor(SO);
+      const sharesUrl = (id, tail = "") => `${ORIGIN}/api/graph/projects/${id}/shares${tail}`;
+      const accessUrl = (id) => `${ORIGIN}/api/graph/projects/${id}/access`;
+      const post = (login, id = SP) => api.POST_SHARE(jsonReq(sharesUrl(id), "POST", { login }), ctx(id));
+      const json = async (res) => res.json().catch(() => null);
+
+      setSession(sessionFor(SO));
+      const listEmpty = await api.GET_SHARES(new Request(sharesUrl(SP)), ctx(SP));
+      check("shares: owner GET starts empty", listEmpty.status === 200 && (await json(listEmpty)).shares.length === 0);
+
+      const invite = await post("@ShareReader ");
+      const inviteBody = await json(invite);
+      check("shares: POST {login:'@ShareReader '} is 201", invite.status === 201, `${invite.status} ${JSON.stringify(inviteBody)}`);
+      check(
+        "shares: the share is keyed on GitHub's id and carries GitHub's casing",
+        inviteBody?.share?.providerAccountId === "9200002" && inviteBody.share.login === "ShareReader",
+        JSON.stringify(inviteBody),
+      );
+      const reinvite = await post("sharereader");
+      check("shares: POST {login:'sharereader'} resolves to the same share, 200", reinvite.status === 200, String(reinvite.status));
+      check("shares: the re-invite returned the same share", (await json(reinvite))?.share?.providerAccountId === "9200002");
+      const upper = await post("SHAREREADER");
+      check("shares: POST {login:'SHAREREADER'} is idempotent too, 200", upper.status === 200, String(upper.status));
+      const listOne = await json(await api.GET_SHARES(new Request(sharesUrl(SP)), ctx(SP)));
+      check("shares: GET lists exactly one share", listOne.shares.length === 1 && listOne.shares[0].providerAccountId === "9200002", JSON.stringify(listOne));
+
+      const unknown = await post("nobody");
+      check("shares: an unknown login is 404 unknown_github_user", unknown.status === 404 && (await json(unknown))?.error === "unknown_github_user", String(unknown.status));
+      const boom = await post("boom");
+      check("shares: a GitHub outage is 502 github_unavailable", boom.status === 502 && (await json(boom))?.error === "github_unavailable", String(boom.status));
+      const bad = await post("bad login!");
+      check("shares: a malformed login is 400 invalid_login", bad.status === 400 && (await json(bad))?.error === "invalid_login", String(bad.status));
+      const notString = await api.POST_SHARE(jsonReq(sharesUrl(SP), "POST", { login: 5 }), ctx(SP));
+      check("shares: a non-string login is 400 invalid_login", notString.status === 400 && (await json(notString))?.error === "invalid_login", String(notString.status));
+      const noBody = await api.POST_SHARE(new Request(sharesUrl(SP), { method: "POST", body: "{nope", headers: { "content-type": "application/json" } }), ctx(SP));
+      check("shares: an unparsable body is 400 invalid_json", noBody.status === 400 && (await json(noBody))?.error === "invalid_json", String(noBody.status));
+      const self = await post("shareowner");
+      check("shares: the owner's own login is 400 cannot_share_with_self", self.status === 400 && (await json(self))?.error === "cannot_share_with_self", String(self.status));
+
+      // The cap: fill the project to 25 directly, then a distinct invite is 409.
+      const SP2 = await createFor(SO);
+      for (let i = 1; i <= 25; i++) {
+        await shares.addShare({ projectId: SP2, providerAccountId: String(9300000 + i), login: `cap${i}`, invitedBy: SO });
+      }
+      GH.latecomer = { id: 9200777, login: "Latecomer" };
+      const full = await post("latecomer", SP2);
+      check("shares: a 26th distinct invite is 409 share_limit", full.status === 409 && (await json(full))?.error === "share_limit", String(full.status));
+
+      // Reader, stranger, token.
+      setSession(sessionFor(SR));
+      const rGet = await api.GET_SHARES(new Request(sharesUrl(SP)), ctx(SP));
+      const rGetBody = await json(rGet);
+      check("shares: the reader's GET is 403 read_only", rGet.status === 403 && rGetBody?.error === "read_only" && rGetBody.message === "This project is shared with you read-only.", `${rGet.status} ${JSON.stringify(rGetBody)}`);
+      const rPost = await post("latecomer");
+      check("shares: the reader's POST is 403 read_only", rPost.status === 403 && (await json(rPost))?.error === "read_only", String(rPost.status));
+      const rDel = await api.DELETE_SHARE(new Request(sharesUrl(SP, "?account=9200002"), { method: "DELETE" }), ctx(SP));
+      check("shares: the reader's DELETE is 403 read_only", rDel.status === 403 && (await json(rDel))?.error === "read_only", String(rDel.status));
+      check("shares: the reader's refused POST stored nothing", (await shares.listShares(SP)).length === 1);
+
+      setSession(sessionFor(SX));
+      const xGet = await api.GET_SHARES(new Request(sharesUrl(SP)), ctx(SP));
+      check("shares: a stranger's GET is 404", xGet.status === 404, String(xGet.status));
+      const xPost = await post("latecomer");
+      check("shares: a stranger's POST is 404", xPost.status === 404, String(xPost.status));
+      const xDel = await api.DELETE_SHARE(new Request(sharesUrl(SP, "?account=9200002"), { method: "DELETE" }), ctx(SP));
+      check("shares: a stranger's DELETE is 404", xDel.status === 404, String(xDel.status));
+      check("shares: a stranger's refused calls changed nothing", (await shares.listShares(SP)).length === 1);
+
+      const SOOwner = (await owners.resolveOwnerIds(SO))[0];
+      const ownerToken = await api.tokens.mintToken({
+        ownerId: SOOwner,
+        userId: SO,
+        name: "shares-owner-token",
+        scopes: ["graph:read", "graph:write"],
+      });
+      const bearer = { authorization: `Bearer ${ownerToken.plaintext}` };
+      setSession(null);
+      const tGet = await api.GET_SHARES(new Request(sharesUrl(SP), { headers: bearer }), ctx(SP));
+      check("shares: the owner's own token GET is 403 session_required", tGet.status === 403 && (await json(tGet))?.error === "session_required", String(tGet.status));
+      const tPost = await api.POST_SHARE(jsonReq(sharesUrl(SP), "POST", { login: "latecomer" }, bearer), ctx(SP));
+      check("shares: the owner's own token POST is 403 session_required", tPost.status === 403 && (await json(tPost))?.error === "session_required", String(tPost.status));
+      const tDel = await api.DELETE_SHARE(new Request(sharesUrl(SP, "?account=9200002"), { method: "DELETE", headers: bearer }), ctx(SP));
+      check("shares: the owner's own token DELETE is 403 session_required", tDel.status === 403 && (await json(tDel))?.error === "session_required", String(tDel.status));
+      const tAccess = await api.GET_ACCESS(new Request(accessUrl(SP), { headers: bearer }), ctx(SP));
+      check("access: a graph:read token on the owner's project is 200 owner", tAccess.status === 200 && (await json(tAccess))?.access === "owner", String(tAccess.status));
+      const noAuth = await api.GET_SHARES(new Request(sharesUrl(SP)), ctx(SP));
+      check("shares: no credentials is 401", noAuth.status === 401, String(noAuth.status));
+
+      // The access route.
+      setSession(sessionFor(SO));
+      const aOwner = await api.GET_ACCESS(new Request(accessUrl(SP)), ctx(SP));
+      const aOwnerBody = await json(aOwner);
+      check("access: the owner is {access:'owner'} with no sharedBy", aOwner.status === 200 && aOwnerBody?.access === "owner" && !("sharedBy" in aOwnerBody), JSON.stringify(aOwnerBody));
+      setSession(sessionFor(SR));
+      const aReader = await api.GET_ACCESS(new Request(accessUrl(SP)), ctx(SP));
+      check("access: the reader is {access:'viewer', sharedBy:'sharetest owner'}", aReader.status === 200 && JSON.stringify(await json(aReader)) === JSON.stringify({ access: "viewer", sharedBy: "sharetest owner" }));
+      setSession(sessionFor(SX));
+      const aStranger = await api.GET_ACCESS(new Request(accessUrl(SP)), ctx(SP));
+      check("access: a stranger is 404", aStranger.status === 404, String(aStranger.status));
+      await client.query(`update users set name = '' where id = $1`, [SO]);
+      setSession(sessionFor(SR));
+      const aAnon = await json(await api.GET_ACCESS(new Request(accessUrl(SP)), ctx(SP)));
+      check("access: an inviter with no name reads as 'another Arkaik user'", aAnon?.sharedBy === "another Arkaik user", JSON.stringify(aAnon));
+
+      // Revocation is immediate.
+      setSession(sessionFor(SO));
+      const delMissing = await api.DELETE_SHARE(new Request(sharesUrl(SP, "?account=424242"), { method: "DELETE" }), ctx(SP));
+      check("shares: DELETE of a non-share is 404 not_found", delMissing.status === 404 && (await json(delMissing))?.error === "not_found", String(delMissing.status));
+      const delNoParam = await api.DELETE_SHARE(new Request(sharesUrl(SP), { method: "DELETE" }), ctx(SP));
+      check("shares: DELETE without ?account is 400", delNoParam.status === 400, String(delNoParam.status));
+      const del = await api.DELETE_SHARE(new Request(sharesUrl(SP, "?account=9200002"), { method: "DELETE" }), ctx(SP));
+      check("shares: the owner's DELETE is 204", del.status === 204, String(del.status));
+      setSession(sessionFor(SR));
+      const afterRevoke = await api.GET_PROJECT(new Request(url(SP)), ctx(SP));
+      check("shares: after DELETE the reader's GET project is 404 (revocation is immediate)", afterRevoke.status === 404, String(afterRevoke.status));
+      const afterAccess = await api.GET_ACCESS(new Request(accessUrl(SP)), ctx(SP));
+      check("access: after DELETE the former reader's access is 404", afterAccess.status === 404, String(afterAccess.status));
+    } finally {
+      globalThis.fetch = realFetch;
+      delete process.env.GITHUB_TOKEN;
+    }
+
     // --- source gate: every write handler carries the guard -----------------
     // A new write route that forgets `refuseReaderWrite(` would be a hole in
     // read-only sharing, so this walks the TypeScript AST of every route.
@@ -544,23 +727,52 @@ async function main() {
     const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
     const gated = [];
     const unguarded = [];
+    const uninspectable = [];
+    const exported = (node) => node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+    const callsGuard = (body) => {
+      let calls = false;
+      const visit = (n) => {
+        if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "refuseReaderWrite") calls = true;
+        ts.forEachChild(n, visit);
+      };
+      visit(body);
+      return calls;
+    };
     for (const file of routeFiles) {
       const sf = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.ES2020, true);
-      sf.forEachChild((node) => {
-        if (!ts.isFunctionDeclaration(node) || !node.name || !WRITE_METHODS.has(node.name.text)) return;
-        if (!node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) return;
-        const id = `${rel(file)}:${node.name.text}`;
+      // Every exported write verb must be a shape this gate can read: a
+      // function declaration, or `export const X = <function | arrow>`. Anything
+      // else (`export { POST } from`, `export const POST = wrap(...)`, an
+      // aliased re-export) is refused outright rather than skipped, so a write
+      // handler can never slip past the walk unexamined.
+      const inspect = (verb, body) => {
+        const id = `${rel(file)}:${verb}`;
         if (ALLOW.has(id)) return;
+        if (!body) return void uninspectable.push(id);
         gated.push(id);
-        let calls = false;
-        const visit = (n) => {
-          if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "refuseReaderWrite") calls = true;
-          ts.forEachChild(n, visit);
-        };
-        if (node.body) visit(node.body);
-        if (!calls) unguarded.push(id);
+        if (!callsGuard(body)) unguarded.push(id);
+      };
+      sf.forEachChild((node) => {
+        if (ts.isFunctionDeclaration(node) && node.name && WRITE_METHODS.has(node.name.text) && exported(node)) {
+          inspect(node.name.text, node.body);
+        } else if (ts.isVariableStatement(node) && exported(node)) {
+          for (const decl of node.declarationList.declarations) {
+            if (!ts.isIdentifier(decl.name) || !WRITE_METHODS.has(decl.name.text)) continue;
+            const init = decl.initializer;
+            const fn = init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) ? init : null;
+            inspect(decl.name.text, fn?.body);
+          }
+        } else if (ts.isExportDeclaration(node)) {
+          // `export { POST } ...` / `export * from ...` — nothing to read here.
+          const names = node.exportClause && ts.isNamedExports(node.exportClause)
+            ? node.exportClause.elements.map((e) => e.name.text)
+            : null;
+          if (names === null) uninspectable.push(`${rel(file)}:export *`);
+          else for (const n of names) if (WRITE_METHODS.has(n)) uninspectable.push(`${rel(file)}:${n}`);
+        }
       });
     }
+    check("source gate: no write-verb export is uninspectable", uninspectable.length === 0, `cannot inspect ${uninspectable.join(", ")}`);
     check("source gate: the walk found the write handlers (not vacuous)", gated.length >= 11, `found ${gated.length}: ${gated.join(", ")}`);
     check("source gate: every write handler calls refuseReaderWrite()", unguarded.length === 0, `missing in ${unguarded.join(", ")}`);
 
