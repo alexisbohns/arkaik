@@ -15,7 +15,7 @@
  *     here touches the network.
  *
  * `remote-provider.ts` and `routing-provider.ts` have no runtime imports of
- * their own beyond each other (their `@arkaik/schema` and `./types` imports are
+ * their own beyond each other (and `sonner`, stubbed) (their `@arkaik/schema` and `./types` imports are
  * `import type`, which erase), so they transpile standalone — except
  * `routing-provider.ts` now also requires `./seed-project-id`, which is
  * transpiled for real (zero imports of its own, so it stands alone too).
@@ -30,6 +30,7 @@
 const fs = require("fs");
 const path = require("path");
 const ts = require("typescript");
+const { writeSonnerStub } = require("./sonner-stub");
 
 const ROOT = path.join(__dirname, "..", "..");
 const BUILD_DIR = path.join(__dirname, ".test-build-provider-registry");
@@ -122,6 +123,8 @@ function loadProviderRegistry() {
   fs.writeFileSync(path.join(BUILD_DIR, "package.json"), JSON.stringify({ type: "commonjs" }));
 
   const write = (name, text) => fs.writeFileSync(path.join(BUILD_DIR, name), text);
+  // remote-provider.ts toasts a reader's read-only refusal.
+  writeSonnerStub(BUILD_DIR);
 
   write("local-provider.js", RECORDING_PROVIDER_SOURCE);
   write("arkaik-seed.js", SEED_FAKE_SOURCE);

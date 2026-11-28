@@ -5,6 +5,7 @@ import { ReactFlow, Controls, Background, type Node, type Edge, type NodeMouseHa
 import "@xyflow/react/dist/style.css";
 import { useTheme } from "next-themes";
 import { applySpotlight, buildSpotlightIndex } from "@/lib/utils/graph-spotlight";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import type { MapMinimapColorMode } from "@arkaik/schema";
 import type { ProductScope } from "@/lib/utils/product-scope";
 import type { Rect } from "@/lib/utils/journey-layout";
@@ -291,6 +292,13 @@ export function Canvas({
     } as CSSProperties;
   }, [isDark]);
 
+  // A reader of a shared project keeps everything that reads (zoom, the
+  // controls, the minimap) and loses what would change the graph: no handle to
+  // drag a connection from, no card to drag, no edge to click away. Outside a
+  // project (the landing previews) the user owns what they see.
+  const canEdit = useCanEdit();
+  const locked = readOnly || !canEdit;
+
   const handleInit = useCallback((instance: ReactFlowInstance<Node, Edge>) => {
     reactFlowRef.current = instance;
   }, []);
@@ -308,8 +316,8 @@ export function Canvas({
           fitView={initialFit}
           onlyRenderVisibleElements={onlyRenderVisibleElements}
           minZoom={0.05}
-          nodesDraggable={!readOnly}
-          nodesConnectable={!readOnly}
+          nodesDraggable={!locked}
+          nodesConnectable={!locked}
           elementsSelectable={!readOnly}
           // A read-only canvas is embedded in a scrolling page (the landing
           // previews): the wheel must scroll the page, not zoom the graph.
@@ -324,15 +332,17 @@ export function Canvas({
           onInit={handleInit}
           onNodesChange={handleNodesChange}
           onNodeClick={onNodeClick}
-          onConnect={readOnly ? undefined : onConnect}
-          onEdgeClick={readOnly ? undefined : onEdgeClick}
+          onConnect={locked ? undefined : onConnect}
+          onEdgeClick={locked ? undefined : onEdgeClick}
           onPaneClick={onPaneClick}
           onNodeMouseEnter={spotlight ? handleNodeMouseEnter : undefined}
           onNodeMouseLeave={spotlight ? handleNodeMouseLeave : undefined}
         >
           <CameraFocus focus={focus} />
           {children}
-          {!readOnly && <Controls />}
+          {/* No lock toggle when locked: it would hand the drag and connect
+              gestures straight back to a reader. */}
+          {!readOnly && <Controls showInteractive={!locked} />}
           {!readOnly && <Minimap colorBy={minimapColor} />}
           <Background />
         </ReactFlow>

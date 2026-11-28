@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { invalidateProject, invalidateProjects } from "@/lib/data/project-queries";
 import { RemoteProviderError } from "@/lib/data/remote-provider";
 import type { ProjectBundle } from "@/lib/data/types";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import { usePanelSelfState } from "@/lib/hooks/useProjectPanels";
 import { loadRawBundle, normalizeProjectTimestamps, parseAndValidateBundle, saveRawBundle } from "@/lib/utils/export";
 import { PANEL_GUTTER } from "@/components/panels/PanelSection";
@@ -36,6 +37,10 @@ interface RawBundlePanelProps {
  * re-enter the guard and read a dirty flag React has not committed yet.
  */
 export function RawBundlePanel({ projectId, instanceId }: RawBundlePanelProps) {
+  // A reader views, copies and switches format; Edit and Save (a whole-bundle
+  // replace) are the owner's alone, and a hosted project fails closed until
+  // the server has said who the user is.
+  const canEdit = useCanEdit();
   const [mode, setMode] = useState<"view" | "edit">("view");
   const [format, setFormat] = useState<"json" | "yaml">("json");
   const [bundle, setBundle] = useState<ProjectBundle | null>(null);
@@ -220,6 +225,10 @@ export function RawBundlePanel({ projectId, instanceId }: RawBundlePanelProps) {
   }, [bundle, pendingClose, syncDrafts]);
 
   const handleConfirmSave = useCallback(async () => {
+    if (!canEdit) {
+      setConfirmSaveOpen(false);
+      return;
+    }
     if (!projectId) {
       toast.error("Unable to save raw bundle: missing project id.");
       setConfirmSaveOpen(false);
@@ -259,7 +268,7 @@ export function RawBundlePanel({ projectId, instanceId }: RawBundlePanelProps) {
       setMode("edit");
       setConfirmSaveOpen(false);
     }
-  }, [bundle, draftText, format, parseDraftToBundle, projectId, syncDrafts, version]);
+  }, [bundle, canEdit, draftText, format, parseDraftToBundle, projectId, syncDrafts, version]);
 
   return (
     <>
@@ -280,17 +289,21 @@ export function RawBundlePanel({ projectId, instanceId }: RawBundlePanelProps) {
             </Button>
           </div>
           {mode === "view" ? (
-            <Button size="sm" variant="outline" className="cursor-pointer" onClick={() => setConfirmEnterEditOpen(true)} disabled={!bundle || loading}>
-              Edit
-            </Button>
+            canEdit && (
+              <Button size="sm" variant="outline" className="cursor-pointer" onClick={() => setConfirmEnterEditOpen(true)} disabled={!bundle || loading}>
+                Edit
+              </Button>
+            )
           ) : (
             <div className="flex items-center gap-2">
               <Button size="sm" variant="outline" className="cursor-pointer" onClick={handleRequestCancel}>
                 Cancel
               </Button>
-              <Button size="sm" variant="destructive" className="cursor-pointer" onClick={() => setConfirmSaveOpen(true)}>
-                Save
-              </Button>
+              {canEdit && (
+                <Button size="sm" variant="destructive" className="cursor-pointer" onClick={() => setConfirmSaveOpen(true)}>
+                  Save
+                </Button>
+              )}
             </div>
           )}
         </div>

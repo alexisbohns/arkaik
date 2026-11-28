@@ -1,10 +1,18 @@
 import type { InfiniteData, QueryClient, QueryFunctionContext } from "@tanstack/query-core";
 import { JOURNAL_PAGE_DEFAULT_LIMIT, type JournalEvent as SchemaJournalEvent, type JournalFamilyId } from "@arkaik/schema";
 
-import type { DataProvider, JournalStats, MutationResult, ProjectSummary, ReadResult } from "@/lib/data/data-provider";
+import type {
+  DataProvider,
+  JournalStats,
+  MutationResult,
+  ProjectAccessInfo,
+  ProjectSummary,
+  ReadResult,
+} from "@/lib/data/data-provider";
 import { subscribeToMutations } from "@/lib/data/local-provider";
 import { getProvider } from "@/lib/data/provider-registry";
 import { getQueryClient } from "@/lib/data/query-client";
+import { forgetPersistedProject } from "@/lib/data/query-persistence";
 import { isHostedProjectId } from "@/lib/data/remote-provider";
 import type { Edge, JournalEvent, Node, ProjectBundle } from "@/lib/data/types";
 
@@ -32,6 +40,14 @@ export const projectKey = (projectId: string) => ["project", projectId] as const
 export const bundleKey = (projectId: string) => ["project", projectId, "bundle"] as const;
 export const journalKey = (projectId: string, types: readonly string[] | null) =>
   ["project", projectId, "journal", { types: normalizeJournalTypes(types) }] as const;
+
+/**
+ * What the user may do to a hosted project (`getProjectAccess`). A sibling of
+ * the bundle entry under `projectKey`, so `invalidateProject` reaches it; it is
+ * not one of the persisted kinds (lib/data/query-persistence.ts), so a revoked
+ * reader's next visit never paints a stale "owner" off a stored answer.
+ */
+export const projectAccessKey = (projectId: string) => ["project", projectId, "access"] as const;
 
 /**
  * The journal aggregate (`readJournalStats`). A sibling of the journal
@@ -212,11 +228,39 @@ export function bundleQueryOptions(projectId: string) {
         // the query without data. Read again, unconditionally.
         read = await readProjectBundle(provider, projectId, { etag: null, signal });
       }
-      if (read.status !== "fresh") return null;
+      if (read.status !== "fresh") {
+        // A hosted project that was readable and now is not is a revoked
+        // share: drop what this browser holds of it instead of leaving the
+        // last bundle on screen. Never for a project that never loaded (just
+        // not found) and never for a local one (no one revokes those).
+        if (previous && isHostedProjectId(projectId)) scheduleRevocation(client, projectId);
+        return null;
+      }
       return { bundle: read.value, version: read.version ?? null, etag: read.etag };
     },
     ...pollingFor(projectId),
   };
+}
+
+/**
+ * Removes a revoked project from the cache and from disk, and tells the list.
+ *
+ * Deferred one task, on purpose: this runs inside the bundle query's own
+ * queryFn, and removing a query mid-fetch cancels its retryer — the null
+ * answer would be thrown away instead of reaching the page that is waiting on
+ * it. Once the fetch has settled, the removal is a plain cache operation.
+ * The list is refetched if mounted (the project leaves the sidebar now, not
+ * on the next focus); the persisted rows go too, so a reload does not paint
+ * the copy back.
+ */
+function scheduleRevocation(client: QueryClient, projectId: string): void {
+  setTimeout(() => {
+    client.removeQueries({ queryKey: projectKey(projectId) });
+    void client.invalidateQueries({ queryKey: projectsKey() });
+    void forgetPersistedProject(projectId).catch((err: unknown) =>
+      console.error("[query-persistence] could not forget a revoked project:", err),
+    );
+  }, 0);
 }
 
 /**
@@ -304,6 +348,56 @@ export function journalPagesQueryOptions(projectId: string, families: readonly J
     getNextPageParam: (last: JournalPageEntry): string | null | undefined => last.next ?? undefined,
     ...pollingFor(projectId),
   };
+}
+
+/**
+ * `null` is a 404 — the user cannot read the project (a revoked share) — kept
+ * as data because a query cannot resolve `undefined`. Only a hosted project has
+ * a server to ask; the hook leaves the query off for the others and
+ * `deriveProjectAccess` answers them without it. Polled like the bundle, so a
+ * share revoked mid-session is noticed.
+ */
+export function projectAccessQueryOptions(projectId: string) {
+  return {
+    queryKey: projectAccessKey(projectId),
+    queryFn: async (): Promise<ProjectAccessInfo | null> => (await getProvider().getProjectAccess(projectId)) ?? null,
+    // Placeholder, NOT initialData: never written to the cache, so never
+    // persisted, and the server's answer replaces it as soon as it lands.
+    placeholderData: (): ProjectAccessInfo | undefined => accessFromListing(getQueryClient(), projectId),
+    ...pollingFor(projectId),
+  };
+}
+
+/**
+ * What the cached projects listing already says about `projectId`'s access, so
+ * an owner arriving from the projects page sees their edit controls at once
+ * instead of after the access round-trip. Undefined — and so still failing
+ * closed in `deriveProjectAccess` — when there is no listing, the project is
+ * not in it, or its row carries no `access`.
+ */
+export function accessFromListing(client: QueryClient, projectId: string): ProjectAccessInfo | undefined {
+  const row = client.getQueryData<ProjectSummary[]>(projectsKey())?.find((s) => s.project.id === projectId);
+  if (!row?.access) return undefined;
+  return row.access === "viewer" && row.sharedBy !== undefined
+    ? { access: "viewer", sharedBy: row.sharedBy }
+    : { access: row.access };
+}
+
+/**
+ * The access a surface should act on. FAILS CLOSED: a hosted project is a
+ * `viewer` until the server has said otherwise, so a reader never sees an edit
+ * control flash up while the answer is in flight, and a 404 or a failed read
+ * never grants one. Local and seed projects (and the empty id) have no server
+ * to disagree with the user: always `owner`.
+ */
+export function deriveProjectAccess(
+  projectId: string,
+  data: ProjectAccessInfo | null | undefined,
+  pending: boolean,
+): ProjectAccessInfo & { loading: boolean } {
+  if (!projectId || !isHostedProjectId(projectId)) return { access: "owner", loading: false };
+  if (!data) return { access: "viewer", loading: pending };
+  return { ...data, loading: false };
 }
 
 /**

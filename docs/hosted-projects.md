@@ -256,8 +256,12 @@ An owner can show a hosted project to someone else without handing over the
 keys. A shared project is **read-only**: the person you share it with can browse
 the map, the journal and the changelog, and cannot change anything.
 
-While signed in, share by GitHub username — `octocat`, `@octocat` and `OCTOCAT`
-are all the same person, and sharing twice changes nothing:
+In the app, open the project's **Settings → Share**, type the person's GitHub
+username and press **Share**. Everyone with access is listed there, each with a
+**Remove** button. `octocat`, `@octocat` and `OCTOCAT` are all the same person,
+and sharing twice changes nothing.
+
+The same thing is available as an API, for scripts. While signed in:
 
 ```bash
 POST   /api/graph/projects/{id}/shares          {"login": "octocat"}

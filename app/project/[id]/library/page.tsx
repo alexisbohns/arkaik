@@ -25,6 +25,7 @@ import { useProjectPanels } from "@/lib/hooks/useProjectPanels";
 import { useNodes } from "@/lib/hooks/useNodes";
 import { useEffectiveProduct, useProductList } from "@/lib/hooks/useProductScope";
 import { useProject } from "@/lib/hooks/useProject";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import { useAcceptanceIntake } from "@/lib/hooks/useAcceptanceIntake";
 import { useNodeRelations } from "@/lib/hooks/useNodeRelations";
 import { findWhereUsed } from "@/lib/utils/where-used";
@@ -156,6 +157,8 @@ export default function ProjectLibraryPage() {
   });
 
   const speciesFilter = parseSpeciesFilter(searchParams.get("species"));
+  // A reader of a shared project browses the library: no create, no bulk move.
+  const canEdit = useCanEdit();
 
   const { nodes: dataNodes, loading: nodesLoading, error: nodesError, reload: reloadNodes, updateNode, addNode, applyMutations } = useNodes(id);
 
@@ -241,7 +244,7 @@ export default function ProjectLibraryPage() {
    * delete), this gate is the one line that changes, and the components below
    * already treat selection as general: they know nothing about products.
    */
-  const selectionEnabled = productList.length > 0;
+  const selectionEnabled = canEdit && productList.length > 0;
 
   /**
    * The directory view hands the whole pane to the table, which then owns its own
@@ -476,11 +479,7 @@ export default function ProjectLibraryPage() {
     <>
       <PageShell
         title="Library"
-        action={{
-          label: "New node",
-          icon: PlusIcon,
-          onClick: () => setNewNodeOpen(true),
-        }}
+        action={canEdit ? { label: "New node", icon: PlusIcon, onClick: () => setNewNodeOpen(true) } : undefined}
         allNodes={dataNodes}
         allEdges={dataEdges}
         scope={scope}
@@ -532,14 +531,16 @@ export default function ProjectLibraryPage() {
             <EmptyState
               message={
                 scope.productId === null
-                  ? `No ${emptyLabel} yet. Create one to get started.`
+                  ? `No ${emptyLabel} yet.${canEdit ? " Create one to get started." : ""}`
                   : `No ${emptyLabel} in ${scopeLabel}.`
               }
               action={
-                <Button size="sm" className="cursor-pointer" onClick={() => setNewNodeOpen(true)}>
-                  <PlusIcon className="size-4" />
-                  Create node
-                </Button>
+                canEdit ? (
+                  <Button size="sm" className="cursor-pointer" onClick={() => setNewNodeOpen(true)}>
+                    <PlusIcon className="size-4" />
+                    Create node
+                  </Button>
+                ) : undefined
               }
             />
           ) : displayMode === "gallery" ? (

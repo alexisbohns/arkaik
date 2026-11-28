@@ -14,6 +14,7 @@ import { useEdges } from "@/lib/hooks/useEdges";
 import { useNodes } from "@/lib/hooks/useNodes";
 import { useEffectiveProduct } from "@/lib/hooks/useProductScope";
 import { useProject } from "@/lib/hooks/useProject";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import { useProjectId } from "@/lib/hooks/useProjectId";
 import { computeMapCounts } from "@/lib/utils/journey-graph";
 
@@ -35,6 +36,8 @@ export default function ProjectMapsPage() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorTarget, setEditorTarget] = useState<MapDefinition | undefined>(undefined);
   const [deleteTarget, setDeleteTarget] = useState<MapDefinition | null>(null);
+  // A reader of a shared project opens maps; making, editing and deleting them is the owner's.
+  const canEdit = useCanEdit();
 
   const { nodes: dataNodes, loading: nodesLoading, error: nodesError, reload: reloadNodes } = useNodes(id);
   const { edges: dataEdges, loading: edgesLoading, error: edgesError, reload: reloadEdges } = useEdges(id);
@@ -141,14 +144,18 @@ export default function ProjectMapsPage() {
         allNodes={dataNodes}
         allEdges={dataEdges}
         scope={scope}
-        action={{
-          label: "New map",
-          icon: PlusIcon,
-          onClick: () => {
-            setEditorTarget(undefined);
-            setEditorOpen(true);
-          },
-        }}
+        action={
+          canEdit
+            ? {
+                label: "New map",
+                icon: PlusIcon,
+                onClick: () => {
+                  setEditorTarget(undefined);
+                  setEditorOpen(true);
+                },
+              }
+            : undefined
+        }
       >
         <PageSurface contentClassName="grid gap-4 sm:grid-cols-2">
           {maps.map((definition) => {
@@ -157,7 +164,7 @@ export default function ProjectMapsPage() {
             // built-in once got Edit and Delete from a hard-coded pair.
             const builtIn = isBuiltInMapId(definition.id);
             const renderable = (MAP_KINDS as readonly string[]).includes(definition.kind);
-            const editable = !builtIn && EDITABLE_KINDS.includes(definition.kind);
+            const editable = canEdit && !builtIn && EDITABLE_KINDS.includes(definition.kind);
 
             return (
               <MapCard
@@ -176,7 +183,7 @@ export default function ProjectMapsPage() {
                         setEditorOpen(true);
                       }
                 }
-                onDelete={builtIn ? undefined : () => setDeleteTarget(definition)}
+                onDelete={builtIn || !canEdit ? undefined : () => setDeleteTarget(definition)}
               />
             );
           })}

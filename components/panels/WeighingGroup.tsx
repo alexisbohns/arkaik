@@ -26,6 +26,7 @@ import { ValueIcon } from "@/components/values/ValueBadge";
 import type { Node } from "@/lib/data/types";
 import { dynaPuff } from "@/lib/font-display";
 import { useProjectId } from "@/lib/hooks/useProjectId";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import { useWeighing } from "@/lib/hooks/useWeighing";
 import { assessmentFieldsFor, evidenceChanged, intentOf, type RowIntent } from "@/lib/utils/weighing-input";
 
@@ -575,7 +576,11 @@ function AddElement({ ed }: { ed: Editor }) {
   );
 }
 
-export function WeighingGroup({ node, readOnly = false }: WeighingGroupProps) {
+export function WeighingGroup({ node, readOnly: readOnlyProp = false }: WeighingGroupProps) {
+  // The group holds its own write (`useWeighing`), so it asks for itself: a
+  // reader of a shared project reads the ledger whatever the mount says.
+  const canEdit = useCanEdit();
+  const readOnly = readOnlyProp || !canEdit;
   const ed = useWeighingEditor(node);
   if (ed === undefined) return null;
   const w = ed.weighed;

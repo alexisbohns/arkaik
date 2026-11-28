@@ -12,6 +12,7 @@ import { dynaPuff } from "@/lib/font-display";
 import type { ProjectBundle } from "@/lib/data/types";
 import { useModKeyLabel } from "@/lib/hooks/useModKeyLabel";
 import { useOptionHeld } from "@/lib/hooks/useOptionHeld";
+import { useCanEdit, useProjectAccess } from "@/lib/hooks/useProjectAccess";
 import { GUARDED_HOTKEY, useShortcuts } from "@/lib/hooks/useShortcut";
 import { NAV_HOTKEY_ROUTES, formatChord, getShortcut } from "@/lib/utils/keyboard-shortcuts";
 
@@ -92,6 +93,13 @@ export function ProjectSidebar({
   const modKey = useModKeyLabel();
   const router = useRouter();
   const optionHeld = useOptionHeld();
+  // Publish hands out a public snapshot: the owner's call, never a reader's.
+  const canEdit = useCanEdit();
+  // The marker waits for the server's answer: an owner's hosted project is a
+  // reader's until then (fail closed), and "Read-only" flashing on your own
+  // project would be a lie.
+  const { access, sharedBy, loading: accessLoading } = useProjectAccess();
+  const readOnly = access === "viewer" && !accessLoading;
   // Registered here because the sidebar already owns every destination and is
   // mounted on every project page (in a sheet on mobile, but mounted).
   // Guarded, so a declined chord (a modal is open, or the key is auto-
@@ -138,8 +146,10 @@ export function ProjectSidebar({
             currentProjectFailed={projectFailed}
             currentView={currentView}
             currentQueryString={currentQueryString}
-            onOpenPublish={onOpenPublish}
+            onOpenPublish={canEdit ? onOpenPublish : undefined}
             onOpenRaw={onOpenRaw}
+            readOnly={readOnly}
+            sharedBy={sharedBy}
           />
         </SidebarIdentity>
         <SidebarScope

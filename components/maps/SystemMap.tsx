@@ -15,6 +15,7 @@ import { SystemCanvas } from "@/components/graph/SystemCanvas";
 import type { CanvasFocus } from "@/components/graph/Canvas";
 import { MapCanvasControls } from "@/components/maps/MapCanvasControls";
 import { MapDisplayPopover } from "@/components/maps/MapDisplayPopover";
+import { withReaderDisplay } from "@/components/maps/reader-display";
 import { EdgeTypeDialog } from "@/components/graph/EdgeTypeDialog";
 import { DeleteConfirmDialog } from "@/components/graph/DeleteConfirmDialog";
 import { PageError } from "@/components/layout/PageError";
@@ -30,6 +31,7 @@ import { useNodeRelations } from "@/lib/hooks/useNodeRelations";
 import { useProjectPanels } from "@/lib/hooks/useProjectPanels";
 import { useNodes } from "@/lib/hooks/useNodes";
 import { useProject } from "@/lib/hooks/useProject";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import { useEffectiveProduct, useProductList } from "@/lib/hooks/useProductScope";
 import { generateNodeId, edgeId } from "@/lib/utils/id";
 import { mapProductId, type ProductGraph } from "@/lib/utils/product-scope";
@@ -62,6 +64,10 @@ export function SystemMap({ projectId, definition }: SystemMapProps) {
   const [edgeDialogOpen, setEdgeDialogOpen] = useState(false);
   const [deleteEdgeTarget, setDeleteEdgeTarget] = useState<DataEdge | null>(null);
   const [deleteEdgeDialogOpen, setDeleteEdgeDialogOpen] = useState(false);
+  // A reader browses: no create or connect, and display changes stay in this
+  // tab — JourneyMap's twin.
+  const canEdit = useCanEdit();
+  const [readerDisplay, setReaderDisplay] = useState<MapDisplayOptions>({});
 
   const { nodes: dataNodes, loading: nodesLoading, error: nodesError, reload: reloadNodes, updateNode, addNode, applyMutations } = useNodes(projectId);
 
@@ -105,8 +111,8 @@ export function SystemMap({ projectId, definition }: SystemMapProps) {
   );
 
   const display = useMemo(
-    () => resolveMapDisplay(definition, projectBundle?.project),
-    [definition, projectBundle?.project],
+    () => resolveMapDisplay(definition, withReaderDisplay(projectBundle?.project, definition.id, readerDisplay)),
+    [definition, projectBundle?.project, readerDisplay],
   );
 
   // On `quality` alone, not on the bundle — JourneyMap's twin, and for its
@@ -128,6 +134,10 @@ export function SystemMap({ projectId, definition }: SystemMapProps) {
   // § Display Options).
   const handleDisplayChange = useCallback(
     async (patch: MapDisplayOptions) => {
+      if (!canEdit) {
+        setReaderDisplay((current) => ({ ...current, ...patch }));
+        return;
+      }
       if (!projectBundle) return;
 
       const metadata = projectBundle.project.metadata ?? {};
@@ -148,7 +158,7 @@ export function SystemMap({ projectId, definition }: SystemMapProps) {
         toast.error(`Unable to save display preference: ${message}`);
       }
     },
-    [definition.id, projectBundle, updateProject],
+    [canEdit, definition.id, projectBundle, updateProject],
   );
 
   // Re-frame the viewport when a layout the user asked for lands: armed at
@@ -301,11 +311,7 @@ export function SystemMap({ projectId, definition }: SystemMapProps) {
           which section this is, so a `Maps ·` prefix would only repeat it. */}
       <PageShell
         title={definition.title}
-        action={{
-          label: "New node",
-          icon: PlusIcon,
-          onClick: () => setNewNodeOpen(true),
-        }}
+        action={canEdit ? { label: "New node", icon: PlusIcon, onClick: () => setNewNodeOpen(true) } : undefined}
         surfaceCard
         allNodes={dataNodes}
         allEdges={dataEdges}
@@ -334,8 +340,8 @@ export function SystemMap({ projectId, definition }: SystemMapProps) {
           spotlight
           spotlightNodeId={addressedNodeId}
           onNodeClick={handleNodeClick}
-          onConnect={handleConnect}
-          onEdgeClick={handleEdgeClick}
+          onConnect={canEdit ? handleConnect : undefined}
+          onEdgeClick={canEdit ? handleEdgeClick : undefined}
           onLayoutVersion={handleLayoutVersion}
         />
         <MapCanvasControls>

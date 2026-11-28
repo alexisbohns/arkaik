@@ -1,8 +1,10 @@
 import type { JournalPage, MutationOp, WeighingEventInput } from "@arkaik/schema";
+import { toast } from "sonner";
 
 import type {
   DataProvider,
   JournalProjection,
+  ProjectAccessInfo,
   JournalStats,
   MutationResult,
   ReadJournalPageOptions,
@@ -69,6 +71,9 @@ export interface RemoteProviderOptions {
   baseUrl?: string;
 }
 
+/** What a reader is told when the server refuses their write. */
+export const READ_ONLY_REFUSAL = "This project is shared with you read-only.";
+
 /** An error carrying the server's structured body, so callers can render findings. */
 export class RemoteProviderError extends Error {
   readonly status: number;
@@ -124,6 +129,13 @@ export function createRemoteProvider(options: RemoteProviderOptions = {}): DataP
     if (res.status === 304) return NOT_MODIFIED;
     if (!res.ok) {
       const body = await res.json().catch(() => null);
+      // A reader's write: the edit controls are already gone (Task 9's gates),
+      // so this is the backstop for one that slipped through or a stale tab
+      // after the share was downgraded. Say so once, in plain words, then
+      // throw as ever — the caller's own error handling still runs.
+      if (res.status === 403 && (body as { error?: string } | null)?.error === "read_only") {
+        toast(READ_ONLY_REFUSAL);
+      }
       throw new RemoteProviderError(res.status, body, messageFor(res.status, body));
     }
     return res;
@@ -212,6 +224,8 @@ export function createRemoteProvider(options: RemoteProviderOptions = {}): DataP
           createdAt: string;
           updatedAt: string;
           anatomy?: ProjectAnatomy;
+          access?: ProjectAccessInfo["access"];
+          sharedBy?: string;
         }>;
       }>("/projects");
       return projects.map((p) => ({
@@ -225,7 +239,23 @@ export function createRemoteProvider(options: RemoteProviderOptions = {}): DataP
         edgeCount: p.edgeCount,
         hosted: true,
         ...(p.anatomy ? { anatomy: p.anatomy } : {}),
+        ...(p.access ? { access: p.access } : {}),
+        ...(p.sharedBy ? { sharedBy: p.sharedBy } : {}),
       }));
+    },
+
+    async getProjectAccess(id: string): Promise<ProjectAccessInfo | undefined> {
+      try {
+        const { access, sharedBy } = await request<ProjectAccessInfo>(
+          `/projects/${encodeURIComponent(id)}/access`,
+        );
+        return { access, ...(sharedBy ? { sharedBy } : {}) };
+      } catch (err) {
+        // Only a 404 means "no access": a stranger and a revoked reader both
+        // get one. A 401 or a 500 must surface, not read as a revocation.
+        if (err instanceof RemoteProviderError && err.status === 404) return undefined;
+        throw err;
+      }
     },
 
     async saveProject(bundle: ProjectBundle): Promise<void> {

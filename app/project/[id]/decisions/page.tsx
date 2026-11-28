@@ -9,6 +9,7 @@ import { useEdges } from "@/lib/hooks/useEdges";
 import { useProjectId } from "@/lib/hooks/useProjectId";
 import { useProjectPanels } from "@/lib/hooks/useProjectPanels";
 import { useProject } from "@/lib/hooks/useProject";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import { useJournal } from "@/lib/hooks/useJournal";
 import { useEffectiveProduct } from "@/lib/hooks/useProductScope";
 import { useDisplayPreferences } from "@/lib/hooks/useDisplayPreferences";
@@ -39,6 +40,8 @@ export default function ProjectDecisionsPage() {
   const id = useProjectId();
 
   const { openNode } = useProjectPanels();
+  // A reader of a shared project reads the log; deciding is the owner's.
+  const canEdit = useCanEdit();
   const { nodes: dataNodes, loading: nodesLoading, error: nodesError, reload: reloadNodes, updateNode, addNode, applyMutations } = useNodes(id);
   const { edges: dataEdges, loading: edgesLoading, error: edgesError, reload: reloadEdges } = useEdges(id);
   const { project: projectBundle, error: projectError, reload: reloadProject } = useProject(id);
@@ -139,7 +142,7 @@ export default function ProjectDecisionsPage() {
     <>
       <PageShell
         title="Decisions"
-        action={{ label: "New decision", icon: PlusIcon, onClick: () => setNewOpen(true) }}
+        action={canEdit ? { label: "New decision", icon: PlusIcon, onClick: () => setNewOpen(true) } : undefined}
         allNodes={dataNodes}
         allEdges={dataEdges}
         scope={scope}
@@ -171,7 +174,7 @@ export default function ProjectDecisionsPage() {
             log={log}
             statusFilter={statusFilter}
             onStatusFilterChange={setStatusFilter}
-            onNew={() => setNewOpen(true)}
+            onNew={canEdit ? () => setNewOpen(true) : undefined}
           />
           <DecisionLog
             decisions={decisions}

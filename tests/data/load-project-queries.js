@@ -12,6 +12,8 @@
  *
  *   - `provider-registry` — `getProvider()` answering with whatever fake the
  *     test installs through `__setProvider`;
+ *   - `sonner` — a recording `toast` (`tests/data/sonner-stub.js`), because
+ *     `remote-provider.ts` toasts a reader's read-only refusal;
  *   - `local-provider` — a `subscribeToMutations` bus the test can fire with
  *     `__notify(projectId)`, so the cache's subscription is provable without
  *     Dexie.
@@ -31,6 +33,7 @@ const COMPILER_OPTIONS = {
 };
 
 const { loadSchema, BUILD_DIR: SCHEMA_BUILD_DIR } = require("../schema/load-schema");
+const { writeSonnerStub } = require("./sonner-stub");
 
 /**
  * `@arkaik/schema` resolves to the REAL built package: project-queries.ts
@@ -77,6 +80,9 @@ function loadProjectQueries() {
 
   const write = (name, text) => fs.writeFileSync(path.join(BUILD_DIR, name), text);
 
+  // `remote-provider.ts` toasts a reader's read-only refusal: a recording stub.
+  const sonnerDir = writeSonnerStub(BUILD_DIR);
+
   write("provider-registry.js", REGISTRY_STUB_SOURCE);
   write("local-provider.js", LOCAL_STUB_SOURCE);
   write("remote-provider.js", transpile(path.join(ROOT, "lib", "data", "remote-provider.ts"), "remote-provider.ts"));
@@ -108,6 +114,8 @@ function loadProjectQueries() {
     queryClient: req("query-client.js"),
     remote: req("remote-provider.js"),
     core: require("@tanstack/query-core"),
+    /** Every message `toast` was called with, in order. */
+    toasts: require(sonnerDir).__calls,
     setProvider: registry.__setProvider,
     notifyLocalMutation: localBus.__notify,
     localListenerCount: localBus.__listenerCount,

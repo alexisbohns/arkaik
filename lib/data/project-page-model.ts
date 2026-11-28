@@ -6,7 +6,8 @@
  *  - "Move to account": only a non-hosted, non-seed project, and only when there is an account to move to;
  *  - the sync control: only a browser-held, non-seed project (a hosted one has nothing to back up);
  *  - signed out, only Lokal exists — no Hosted or Synked section at all;
- *  - the totals count your own projects, never the public example.
+ *  - the totals count your own projects, never the public example nor one shared with you
+ *    (a shared card still shows in its section).
  *
  * No runtime imports: the test loader transpiles this file alone.
  */
@@ -28,6 +29,12 @@ export interface CardModel {
   /** The built-in public project (Explore). */
   isSeed: boolean;
   hosted: boolean;
+  /**
+   * Who shared this project with the user, read-only — null for their own. A
+   * shared card wears a "Shared by … · read-only" chip; it is hosted, so it
+   * neither moves nor syncs, and nothing on the card changes the project.
+   */
+  sharedBy: string | null;
   nodeCount: number;
   edgeCount: number;
   createdAt: string;
@@ -73,7 +80,7 @@ export interface PageModel {
 export const SECTION_COPY: Record<CreateTarget, { title: string; blurb: string }> = {
   hosted: {
     title: "Hosted",
-    blurb: "Projects that live in your account, reachable from any device.",
+    blurb: "Projects that live in your account, and ones shared with you, reachable from any device.",
   },
   synked: {
     title: "Synked",
@@ -107,6 +114,7 @@ export function buildCardModel(
     section,
     isSeed,
     hosted: summary.hosted,
+    sharedBy: summary.access === "viewer" ? summary.sharedBy ?? "another Arkaik user" : null,
     nodeCount: summary.nodeCount,
     edgeCount: summary.edgeCount,
     createdAt: summary.project.created_at,
@@ -133,13 +141,15 @@ export function buildPageModel(args: {
     items: grouped[target].map((s) => card(s, target)),
     canRestore: target === "synked",
   }));
-  const own = sections.flatMap((s) => s.items);
+  const listed = sections.flatMap((s) => s.items);
+  // A card shared with the user is listed but is not theirs: it stays out of the totals.
+  const own = listed.filter((c) => c.sharedBy === null);
   return {
     signedIn: args.signedIn,
     importing: args.importing,
     sections,
     explore: grouped.explore.map((s) => card(s, "explore")),
-    recent: [...own].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    recent: [...listed].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     totals: {
       projects: own.length,
       nodes: own.reduce((n, c) => n + c.nodeCount, 0),

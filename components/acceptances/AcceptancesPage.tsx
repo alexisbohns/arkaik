@@ -10,6 +10,7 @@ import { useEdges } from "@/lib/hooks/useEdges";
 import { useProjectId } from "@/lib/hooks/useProjectId";
 import { useProjectPanels } from "@/lib/hooks/useProjectPanels";
 import { useProject } from "@/lib/hooks/useProject";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import { useAcceptanceIntake } from "@/lib/hooks/useAcceptanceIntake";
 import { useNodeRelations } from "@/lib/hooks/useNodeRelations";
 import { useQueryWriter } from "@/lib/hooks/useQueryWriter";
@@ -39,6 +40,8 @@ export function AcceptancesPage({ mode }: { mode: "directory" | "monitor" }) {
   const id = useProjectId();
 
   const { openNode } = useProjectPanels();
+  // A reader of a shared project reads every promise; writing one is the owner's.
+  const canEdit = useCanEdit();
 
   const { nodes: dataNodes, loading: nodesLoading, error: nodesError, reload: reloadNodes, updateNode, addNode, applyMutations } = useNodes(id);
 
@@ -223,15 +226,19 @@ export function AcceptancesPage({ mode }: { mode: "directory" | "monitor" }) {
     <>
       <PageShell
         title={mode === "monitor" ? "Parity" : "Acceptances"}
-        action={{
-          label: "New acceptance",
-          icon: PlusIcon,
-          // A dialog rather than the `window.prompt` this used to be: a prompt
-          // returns a string and nothing else, so an acceptance created under a
-          // named scope carried no product and vanished from the scope it was
-          // created in. `NewAcceptanceForm` is the smallest surface that can ask.
-          onClick: () => setNewAcceptanceOpen(true),
-        }}
+        action={
+          canEdit
+            ? {
+                label: "New acceptance",
+                icon: PlusIcon,
+                // A dialog rather than the `window.prompt` this used to be: a prompt
+                // returns a string and nothing else, so an acceptance created under a
+                // named scope carried no product and vanished from the scope it was
+                // created in. `NewAcceptanceForm` is the smallest surface that can ask.
+                onClick: () => setNewAcceptanceOpen(true),
+              }
+            : undefined
+        }
         allNodes={dataNodes}
         allEdges={dataEdges}
         scope={scope}

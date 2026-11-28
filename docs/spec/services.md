@@ -239,7 +239,7 @@ Rules:
 | `GET /api/graph/projects/{id}/export` | `{ bundle }` with the journal embedded | `W/"<version>.<event count>"` |
 | `GET /api/graph/projects/{id}/pollen?after=&limit=` | `{ pollen }`, one page of the projected journal | `W/"<version>.<event count>.<page tag>"` — the page tag is a hash of `after` and `limit` |
 
-- **Every read answers with `ETag`, `Cache-Control: private, no-cache` and `Vary: Authorization`** — on the `200` and on the `304` alike. `private` because every body is owner-scoped, `no-cache` because a client must revalidate rather than reuse blind, `Vary` because a bearer token selects the owner.
+- **Every read answers with `ETag`, `Cache-Control: private, no-cache` and `Vary: Authorization`** — on the `200` and on the `304` alike. `private` because every body depends on who is asking (the owner, or a reader of a project shared with them; see [Tenancy](#tenancy-owned-or-shared-read-only)), `no-cache` because a client must revalidate rather than reuse blind, `Vary` because a bearer token selects the owner.
 - **`If-None-Match` earns a bodiless `304`.** The comparison is weak (RFC 9110 § 8.8.3.2): a case-insensitive `W/` on either side is ignored, `*` matches any representation that exists, and a comma list matches on any member. A matching conditional read costs the auth queries plus one validator statement — no snapshot is loaded, nothing but headers is written.
 - **The validators are weak on purpose.** Marking them weak is what makes a client that echoes a read ETag into `If-Match` fail loudly (see the Write path) instead of silently writing against a version it never read.
 - **Each route validates on exactly what its body depends on.** `/nodes` and `/edges` move only when the snapshot does. `/journal` and `/export` move on every appended event. The bundle GET counts *the quality events it folds only* — the two finding decisions and `quality.assessment.scored` (`QUALITY_FOLD_TYPES`), because a merged PR's `deliverable.shipped` must not turn the next map revalidation into a multi-megabyte `200`.
@@ -262,7 +262,7 @@ conformance fixtures at `tests/fixtures/pollen/`).
 - **Opt-in**: served only when `project.metadata.pollen.plant` is set
   (project settings → Federation); otherwise the same `not_found` a missing
   project produces, so the feed cannot be used to probe for ids either.
-- **Auth**: `graph:read`, owner-scoped — identical to `…/journal`.
+- **Auth**: `graph:read`, owned or shared read-only — identical to `…/journal`.
 - **Order & cursor**: journal server order. `after` is the last pollen id the
   consumer processed; an unknown `after` answers **410 Gone** (drop the
   cursor, rebuild from the start). `limit` defaults to 100, capped at 200.
@@ -280,7 +280,7 @@ conformance fixtures at `tests/fixtures/pollen/`).
   validator plus a hash of this page's `after` and `limit`, so a consumer
   that stores one ETag beside one cursor can never earn a 304 for one page
   with the tag of another. A matching `If-None-Match` answers a bodiless
-  **304** from the auth queries, one owner-scoped statement (validators and
+  **304** from the auth queries, one access-scoped statement (validators and
   plant slug together, so a feed-less project still 404s and `*` is no
   existence oracle) and one index lookup for the cursor; neither the bundle
   nor the journal body is read. The cursor check runs **before** the

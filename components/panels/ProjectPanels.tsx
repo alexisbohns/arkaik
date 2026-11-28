@@ -26,6 +26,7 @@ import { useProjectPanels } from "@/lib/hooks/useProjectPanels";
 import { usePageNodePanelHost } from "@/lib/hooks/usePageCommands";
 import { useProjectId } from "@/lib/hooks/useProjectId";
 import { useDuplicateNode } from "@/lib/hooks/useDuplicateNode";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import type { PanelEntry } from "@/lib/utils/panel-stack";
 import { isValueEntry, panelEntryLabel, type PanelDescriptor } from "@/lib/utils/project-panels";
 import type { PyramidTier } from "@/lib/utils/pyramid";
@@ -148,13 +149,13 @@ export function ProjectPanels({
   allEdges = NO_EDGES,
   scope = UNSCOPED,
   history,
-  onUpdate,
-  onScreenshot,
-  onDelete,
-  onCreateNode,
-  onCreateAcceptanceForAnchor,
-  intake,
-  relations,
+  onUpdate: pageOnUpdate,
+  onScreenshot: pageOnScreenshot,
+  onDelete: pageOnDelete,
+  onCreateNode: pageOnCreateNode,
+  onCreateAcceptanceForAnchor: pageOnCreateAcceptanceForAnchor,
+  intake: pageIntake,
+  relations: pageRelations,
   onZoomShot,
   qualitySection,
   qualityLibrary,
@@ -174,6 +175,19 @@ export function ProjectPanels({
   } = useProjectPanels();
 
   const projectId = useProjectId();
+
+  // Every node panel on every page writes through these, so this is where a
+  // reader of a shared project loses them, whatever the page handed over: with
+  // no save path each panel draws its read-only form, and Duplicate and Split
+  // (which follow `onUpdate` and `intake`) go with them.
+  const canEdit = useCanEdit();
+  const onUpdate = canEdit ? pageOnUpdate : undefined;
+  const onScreenshot = canEdit ? pageOnScreenshot : undefined;
+  const onDelete = canEdit ? pageOnDelete : undefined;
+  const onCreateNode = canEdit ? pageOnCreateNode : undefined;
+  const onCreateAcceptanceForAnchor = canEdit ? pageOnCreateAcceptanceForAnchor : undefined;
+  const intake = canEdit ? pageIntake : undefined;
+  const relations = canEdit ? pageRelations : undefined;
 
   // Duplicate's target, alongside the split dialog's and for the same reasons:
   // the trigger is a header item, the dialog has to be in the document, and
