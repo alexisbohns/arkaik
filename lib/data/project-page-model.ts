@@ -65,7 +65,7 @@ export interface PageModel {
   /** Signed in: hosted, synked, lokal. Signed out: lokal only. */
   sections: SectionModel[];
   explore: CardModel[];
-  /** Your own projects (no seed), newest `updatedAt` first. */
+  /** Your own projects (no seed, nothing shared with you), newest `updatedAt` first. */
   recent: CardModel[];
   totals: { projects: number; nodes: number; edges: number };
   actions: {
@@ -149,7 +149,7 @@ export function buildPageModel(args: {
     importing: args.importing,
     sections,
     explore: grouped.explore.map((s) => card(s, "explore")),
-    recent: [...listed].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    recent: [...own].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     totals: {
       projects: own.length,
       nodes: own.reduce((n, c) => n + c.nodeCount, 0),
