@@ -13,6 +13,9 @@
  * at start and end, so local re-runs are idempotent.
  */
 
+const fs = require("fs");
+const path = require("path");
+const ts = require("typescript");
 const { Client } = require("pg");
 const { loadGraphApi } = require("./load-graph-api");
 
@@ -381,6 +384,185 @@ async function main() {
       ctx(P1),
     );
     check("reader: after revoke, a conditional GET is 404, not 304", revokedCond.status === 404, String(revokedCond.status));
+
+
+    // --- readers' writes are refused (403 read_only) ------------------------
+    const WO = await seedUser(client, "writes-owner");
+    const WR = await seedUser(client, "writes-reader");
+    const WS = await seedUser(client, "writes-stranger");
+    for (const u of [WO, WR, WS]) await owners.resolveOwnerIds(u);
+    await client.query(
+      `insert into accounts ("userId", type, provider, "providerAccountId")
+       values ($1, 'oauth', 'github', '9100001')`,
+      [WR],
+    );
+    const PW = await createFor(WO);
+    const shareW = await shares.addShare({ projectId: PW, providerAccountId: "9100001", login: "wreader", invitedBy: WO });
+    check("writes: PW is shared with the reader", shareW.ok === true);
+
+    // projectAccess, directly — owner / viewer / stranger / archived.
+    const { store } = api;
+    const WOwnerIds = await owners.resolveOwnerIds(WO);
+    const WReaderIds = await owners.resolveOwnerIds(WR);
+    const WStrangerIds = await owners.resolveOwnerIds(WS);
+    check(
+      "projectAccess: the owner is \"owner\"",
+      (await store.projectAccess(PW, { ownerIds: WOwnerIds, githubAccountId: null })) === "owner",
+    );
+    check(
+      "projectAccess: the invitee is \"viewer\"",
+      (await store.projectAccess(PW, { ownerIds: WReaderIds, githubAccountId: "9100001" })) === "viewer",
+    );
+    check(
+      "projectAccess: a stranger is null",
+      (await store.projectAccess(PW, { ownerIds: WStrangerIds, githubAccountId: "9100999" })) === null,
+    );
+    check(
+      "projectAccess: the invitee's owners WITHOUT their GitHub id is null (a token)",
+      (await store.projectAccess(PW, { ownerIds: WReaderIds, githubAccountId: null })) === null,
+    );
+    check(
+      "projectAccess: an unknown project is null",
+      (await store.projectAccess("no-such-project", { ownerIds: WOwnerIds, githubAccountId: null })) === null,
+    );
+
+    const archivedId = await createFor(WO);
+    await shares.addShare({ projectId: archivedId, providerAccountId: "9100001", login: "wreader", invitedBy: WO });
+    setSession(sessionFor(WO));
+    const archiveRes = await api.DELETE_PROJECT(new Request(url(archivedId), { method: "DELETE" }), ctx(archivedId));
+    check("writes: the owner archived a project", archiveRes.status === 204, String(archiveRes.status));
+    check(
+      "projectAccess: an archived project still resolves for its owner",
+      (await store.projectAccess(archivedId, { ownerIds: WOwnerIds, githubAccountId: null })) === "owner",
+    );
+    check(
+      "projectAccess: an archived project still resolves for its reader",
+      (await store.projectAccess(archivedId, { ownerIds: WReaderIds, githubAccountId: "9100001" })) === "viewer",
+    );
+    setSession(sessionFor(WR));
+    const archivedWrite = await api.MUTATE(
+      jsonReq(url(archivedId, "/mutations"), "POST", { ops: [{ op: "create_node", node: { id: "V-z", project_id: "gp", species: "view", title: "z", status: "idea", platforms: ["web"] } }] }),
+      ctx(archivedId),
+    );
+    check("writes: a reader of an ARCHIVED project is still refused 403", archivedWrite.status === 403, String(archivedWrite.status));
+
+    // Every write handler, called as the reader with a body that WOULD work for
+    // the owner. The state must not move: not the version, not one event.
+    const state = async () => {
+      const v = await client.query(`select version from graph_projects where id = $1`, [PW]);
+      const e = await client.query(`select count(*)::int as n from graph_events where project_id = $1`, [PW]);
+      return `${v.rows[0].version}/${e.rows[0].n}`;
+    };
+    const before = await state();
+    const newNode = { id: "V-w", project_id: "gp", species: "view", title: "V-w", status: "idea", platforms: ["web"] };
+    const writeCalls = [
+      ["PATCH project", () => api.PATCH_PROJECT(jsonReq(url(PW), "PATCH", { project: { description: "edited by a reader" } }), ctx(PW))],
+      ["DELETE project", () => api.DELETE_PROJECT(new Request(url(PW), { method: "DELETE" }), ctx(PW))],
+      ["POST mutations", () => api.MUTATE(jsonReq(url(PW, "/mutations"), "POST", { ops: [{ op: "create_node", node: newNode }] }), ctx(PW))],
+      ["PUT bundle", () => api.PUT_BUNDLE(jsonReq(url(PW, "/bundle"), "PUT", bundle(), { "if-match": '"1"' }), ctx(PW))],
+      ["POST journal", () => api.APPEND_JOURNAL(jsonReq(url(PW, "/journal"), "POST", { events: [{ type: "request.filed", title: "Sync hangs", source_kind: "feedback", verbatim: "it just spins" }] }), ctx(PW))],
+      ["POST quality/events", () => api.QUALITY_EVENTS(jsonReq(url(PW, "/quality/events"), "POST", { events: [{ type: "quality.signal.tripped", criterion_id: "SEC-01", surface: "web", signal: "s", commit: "c" }] }), ctx(PW))],
+      ["POST live", () => api.LIVE(jsonReq(url(PW, "/live"), "POST", { entries: [{ node_id: "V-a", platform: "web" }] }), ctx(PW))],
+      ["POST screenshots", () => api.SCREENSHOTS(jsonReq(url(PW, "/screenshots"), "POST", { entries: [{ node_id: "V-a", platform: "web", url: "https://example.com/a.png", commit: "abc1234" }] }), ctx(PW))],
+      ["POST weighing/events", () => api.WEIGHING_EVENTS(jsonReq(url(PW, "/weighing/events"), "POST", { events: [{ type: "weighing.assessment.recorded", subject: "AC-w", criterion: "connects", level: 3, confidence: 2, evidence: "the title says so" }] }), ctx(PW))],
+      ["GET repos", () => api.GET_REPOS(new Request(url(PW, "/repos")), ctx(PW))],
+      ["POST repos", () => api.LINK_REPO(jsonReq(url(PW, "/repos"), "POST", { repo_full_name: "Acme/app", platform: "web" }), ctx(PW))],
+      ["DELETE repos", () => api.UNLINK_REPO(new Request(url(PW, "/repos?repo=Acme/app"), { method: "DELETE" }), ctx(PW))],
+    ];
+    setSession(sessionFor(WR));
+    for (const [name, call] of writeCalls) {
+      const res = await call();
+      const body = await res.json().catch(() => null);
+      check(
+        `reader: ${name} is 403 read_only`,
+        res.status === 403 && body?.error === "read_only" && body?.message === "This project is shared with you read-only.",
+        `${res.status} ${JSON.stringify(body)}`,
+      );
+    }
+    check("reader: after every refused write, version and event count are unchanged", (await state()) === before, `${before} -> ${await state()}`);
+    const stillThere = await api.GET_PROJECT(new Request(url(PW)), ctx(PW));
+    check("reader: the project is still readable after the refused writes", stillThere.status === 200, String(stillThere.status));
+
+    // A stranger is still a 404 — the guard never turns "not yours" into "read only".
+    setSession(sessionFor(WS));
+    const strangerWrite = await api.MUTATE(
+      jsonReq(url(PW, "/mutations"), "POST", { ops: [{ op: "create_node", node: newNode }] }),
+      ctx(PW),
+    );
+    check("stranger: POST mutations is 404, not 403", strangerWrite.status === 404, String(strangerWrite.status));
+    const strangerJournal = await api.APPEND_JOURNAL(
+      jsonReq(url(PW, "/journal"), "POST", { events: [{ type: "request.filed", title: "x", source_kind: "feedback", verbatim: "y" }] }),
+      ctx(PW),
+    );
+    check("stranger: POST journal is 404, not 403", strangerJournal.status === 404, String(strangerJournal.status));
+
+    // A token the reader minted carries no share: it is a stranger on PW, so 404.
+    const WReaderOwner = WReaderIds[0];
+    const wToken = await api.tokens.mintToken({
+      ownerId: WReaderOwner,
+      userId: WR,
+      name: "writes-reader-token",
+      scopes: ["graph:read", "graph:write"],
+    });
+    setSession(null);
+    const tokenWrite = await api.MUTATE(
+      jsonReq(url(PW, "/mutations"), "POST", { ops: [{ op: "create_node", node: newNode }] }, { authorization: `Bearer ${wToken.plaintext}` }),
+      ctx(PW),
+    );
+    check("reader's token: POST mutations on PW is 404 (a token never carries a share)", tokenWrite.status === 404, String(tokenWrite.status));
+    check("reader's token: the refused write moved nothing", (await state()) === before);
+
+    // The owner still writes.
+    setSession(sessionFor(WO));
+    const ownerWrite = await api.MUTATE(
+      jsonReq(url(PW, "/mutations"), "POST", { ops: [{ op: "create_node", node: newNode }] }),
+      ctx(PW),
+    );
+    check("owner: POST mutations on PW is still 200", ownerWrite.status === 200, String(ownerWrite.status));
+    check("owner: the write moved the state", (await state()) !== before);
+
+    // --- source gate: every write handler carries the guard -----------------
+    // A new write route that forgets `refuseReaderWrite(` would be a hole in
+    // read-only sharing, so this walks the TypeScript AST of every route.
+    const projectsDir = path.join(__dirname, "..", "..", "app", "api", "graph", "projects");
+    const routeFiles = [];
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name === "route.ts") routeFiles.push(full);
+      }
+    };
+    walk(projectsDir);
+    const rel = (f) => path.relative(path.join(__dirname, "..", ".."), f).split(path.sep).join("/");
+    // create has no project yet; the shares route (owner-only, session-only) has its own check.
+    const ALLOW = new Set([
+      "app/api/graph/projects/route.ts:POST",
+      "app/api/graph/projects/[projectId]/shares/route.ts:POST",
+      "app/api/graph/projects/[projectId]/shares/route.ts:DELETE",
+    ]);
+    const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+    const gated = [];
+    const unguarded = [];
+    for (const file of routeFiles) {
+      const sf = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.ES2020, true);
+      sf.forEachChild((node) => {
+        if (!ts.isFunctionDeclaration(node) || !node.name || !WRITE_METHODS.has(node.name.text)) return;
+        if (!node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) return;
+        const id = `${rel(file)}:${node.name.text}`;
+        if (ALLOW.has(id)) return;
+        gated.push(id);
+        let calls = false;
+        const visit = (n) => {
+          if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "refuseReaderWrite") calls = true;
+          ts.forEachChild(n, visit);
+        };
+        if (node.body) visit(node.body);
+        if (!calls) unguarded.push(id);
+      });
+    }
+    check("source gate: the walk found the write handlers (not vacuous)", gated.length >= 11, `found ${gated.length}: ${gated.join(", ")}`);
+    check("source gate: every write handler calls refuseReaderWrite()", unguarded.length === 0, `missing in ${unguarded.join(", ")}`);
 
   } finally {
     await cleanup(client);

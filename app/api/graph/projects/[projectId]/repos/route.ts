@@ -1,4 +1,5 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
+import { refuseReaderWrite } from "@/lib/services/graph/write-guard";
 import { servicesConfigured, servicesUnavailable } from "@/lib/services/db";
 import { linkRepo, listRepoLinks, unlinkRepo } from "@/lib/services/graph/repos";
 
@@ -33,6 +34,9 @@ export async function GET(
   }
 
   const { projectId } = await params;
+
+  const readOnly = await refuseReaderWrite(caller, projectId);
+  if (readOnly) return readOnly;
   try {
     const links = await listRepoLinks(projectId, caller.ownerIds);
     if (links === null) return Response.json({ error: "not_found" }, { status: 404 });
@@ -57,6 +61,9 @@ export async function POST(
   }
 
   const { projectId } = await params;
+
+  const readOnly = await refuseReaderWrite(caller, projectId);
+  if (readOnly) return readOnly;
 
   let body: { repo_full_name?: unknown; platform?: unknown; path?: unknown };
   try {
@@ -132,6 +139,9 @@ export async function DELETE(
   }
 
   const { projectId } = await params;
+
+  const readOnly = await refuseReaderWrite(caller, projectId);
+  if (readOnly) return readOnly;
   const params_ = new URL(req.url).searchParams;
   const repo = params_.get("repo");
   if (!repo) return Response.json({ error: "invalid_repo", message: "`?repo=owner/name` is required." }, { status: 400 });

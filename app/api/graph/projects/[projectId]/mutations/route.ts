@@ -1,4 +1,5 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
+import { refuseReaderWrite } from "@/lib/services/graph/write-guard";
 import { MAX_BUNDLE_BYTES, servicesConfigured, servicesUnavailable } from "@/lib/services/db";
 import { applyMutation, getUserTier } from "@/lib/services/graph/store";
 import type { MutationOp } from "@arkaik/schema";
@@ -69,6 +70,9 @@ export async function POST(
   }
 
   const { projectId } = await params;
+
+  const readOnly = await refuseReaderWrite(caller, projectId);
+  if (readOnly) return readOnly;
 
   // Read as text first so the size check runs BEFORE `JSON.parse` ever touches
   // the payload — the same order `POST /api/graph/projects` and `PUT

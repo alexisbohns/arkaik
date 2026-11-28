@@ -1,4 +1,5 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
+import { refuseReaderWrite } from "@/lib/services/graph/write-guard";
 import { MAX_BUNDLE_BYTES, servicesConfigured, servicesUnavailable } from "@/lib/services/db";
 import { parseScreenshotEntries, planScreenshots } from "@/lib/services/graph/screenshots";
 import { ownerOnly } from "@/lib/services/graph/access";
@@ -42,6 +43,9 @@ export async function POST(
   }
 
   const { projectId } = await params;
+
+  const readOnly = await refuseReaderWrite(caller, projectId);
+  if (readOnly) return readOnly;
 
   const raw = await req.text();
   if (Buffer.byteLength(raw, "utf8") > MAX_BUNDLE_BYTES) {

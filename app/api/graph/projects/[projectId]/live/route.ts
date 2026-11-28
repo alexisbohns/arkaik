@@ -1,4 +1,5 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
+import { refuseReaderWrite } from "@/lib/services/graph/write-guard";
 import { MAX_BUNDLE_BYTES, servicesConfigured, servicesUnavailable } from "@/lib/services/db";
 import { parseLiveEntries, planLive } from "@/lib/services/graph/live";
 import { ownerOnly } from "@/lib/services/graph/access";
@@ -56,6 +57,9 @@ export async function POST(
   }
 
   const { projectId } = await params;
+
+  const readOnly = await refuseReaderWrite(caller, projectId);
+  if (readOnly) return readOnly;
 
   // Size before parse, against the shared cap, as on every other write route.
   const raw = await req.text();

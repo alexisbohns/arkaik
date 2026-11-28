@@ -1,4 +1,5 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
+import { refuseReaderWrite } from "@/lib/services/graph/write-guard";
 import { MAX_BUNDLE_BYTES, servicesConfigured, servicesUnavailable } from "@/lib/services/db";
 import { classifyDryRun } from "@/lib/services/graph/restore";
 import { getUserTier, replaceProjectBundle } from "@/lib/services/graph/store";
@@ -77,6 +78,9 @@ export async function PUT(
   }
 
   const { projectId } = await params;
+
+  const readOnly = await refuseReaderWrite(caller, projectId);
+  if (readOnly) return readOnly;
 
   // Fast path for the common, cheap-to-detect case only: a header that is
   // simply not there. This is NOT the authoritative classification — every

@@ -1,4 +1,5 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
+import { refuseReaderWrite } from "@/lib/services/graph/write-guard";
 import { MAX_BUNDLE_BYTES, servicesConfigured, servicesUnavailable } from "@/lib/services/db";
 import { readAccessOf } from "@/lib/services/graph/access";
 import { bundleEtag, ifNoneMatchSatisfied, readResponseHeaders } from "@/lib/services/graph/etag";
@@ -123,6 +124,9 @@ export async function PATCH(
 
   const { projectId } = await params;
 
+  const readOnly = await refuseReaderWrite(caller, projectId);
+  if (readOnly) return readOnly;
+
   // Read as text first so the size check runs BEFORE `JSON.parse` ever touches
   // the payload, against the same shared cap as every other bundle-accepting
   // route. `project.metadata` is free-form, so "project fields only" bounds
@@ -171,6 +175,9 @@ export async function DELETE(
   }
 
   const { projectId } = await params;
+
+  const readOnly = await refuseReaderWrite(caller, projectId);
+  if (readOnly) return readOnly;
 
   try {
     const archived = await archiveProject(projectId, caller.ownerIds);

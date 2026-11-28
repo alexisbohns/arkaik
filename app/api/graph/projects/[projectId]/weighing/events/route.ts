@@ -1,4 +1,5 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
+import { refuseReaderWrite } from "@/lib/services/graph/write-guard";
 import { servicesConfigured, servicesUnavailable } from "@/lib/services/db";
 import { ownerOnly } from "@/lib/services/graph/access";
 import { appendJournalEvents, getProject, weighingFoldEvents } from "@/lib/services/graph/store";
@@ -72,6 +73,9 @@ export async function POST(
   }
 
   const { projectId } = await params;
+
+  const readOnly = await refuseReaderWrite(caller, projectId);
+  if (readOnly) return readOnly;
 
   const raw = await req.text();
   if (Buffer.byteLength(raw, "utf8") > MAX_WEIGHING_BODY_BYTES) {
