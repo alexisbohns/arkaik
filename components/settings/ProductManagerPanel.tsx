@@ -55,9 +55,16 @@ interface ProductManagerPanelProps {
    * a product edit never touches anything else about the project.
    */
   updateProject: (patch: { metadata: ProjectMetadata }) => Promise<unknown>;
+  /**
+   * A reader of a shared project sees the products and their member counts but
+   * none of what changes them: no Add, Edit or Delete (the server would refuse
+   * each with a 403 anyway). The dialogs open only from those buttons, so
+   * hiding the buttons is the whole gate.
+   */
+  readOnly?: boolean;
 }
 
-export function ProductManagerPanel({ projectId, project, updateProject }: ProductManagerPanelProps) {
+export function ProductManagerPanel({ projectId, project, updateProject, readOnly = false }: ProductManagerPanelProps) {
   const {
     nodes,
     loading: nodesLoading,
@@ -318,8 +325,9 @@ export function ProductManagerPanel({ projectId, project, updateProject }: Produ
         )}
         {products.length === 0 ? (
           <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-            This project describes one product. Add another &mdash; an admin dashboard, a public
-            API, a CLI &mdash; and every page gains a scope selector for moving between them.
+            {readOnly
+              ? "This project describes one product."
+              : "This project describes one product. Add another — an admin dashboard, a public API, a CLI — and every page gains a scope selector for moving between them."}
           </p>
         ) : (
           <ul className="flex flex-col gap-2">
@@ -355,54 +363,58 @@ export function ProductManagerPanel({ projectId, project, updateProject }: Produ
                       </span>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Button
-                      variant="outline"
-                      className="cursor-pointer"
-                      disabled={saving || deleteBusy}
-                      onClick={() => {
-                        setEditing(product);
-                        setFormOpen(true);
-                      }}
-                    >
-                      Edit
-                    </Button>
-                    {/* Held back until the node list has arrived — or for good,
-                        if the read failed: a deletion planned against the empty
-                        initial list moves nobody and strands every member (see
-                        `handleDelete`). */}
-                    <Button
-                      variant="ghost"
-                      className="cursor-pointer text-destructive"
-                      disabled={saving || deleteBusy || membersUnknown}
-                      onClick={() => setDeleting(product)}
-                    >
-                      Delete
-                    </Button>
-                  </div>
+                  {!readOnly && (
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Button
+                        variant="outline"
+                        className="cursor-pointer"
+                        disabled={saving || deleteBusy}
+                        onClick={() => {
+                          setEditing(product);
+                          setFormOpen(true);
+                        }}
+                      >
+                        Edit
+                      </Button>
+                      {/* Held back until the node list has arrived — or for good,
+                          if the read failed: a deletion planned against the empty
+                          initial list moves nobody and strands every member (see
+                          `handleDelete`). */}
+                      <Button
+                        variant="ghost"
+                        className="cursor-pointer text-destructive"
+                        disabled={saving || deleteBusy || membersUnknown}
+                        onClick={() => setDeleting(product)}
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  )}
                 </li>
               );
             })}
           </ul>
         )}
 
-        <div>
-          <Button
-            variant="outline"
-            className="cursor-pointer"
-            // Disabled until the bundle is loaded: `updateProject` throws
-            // outright before then, and a create that cannot be written is
-            // better refused than reported as an error the user caused.
-            disabled={!project || saving}
-            onClick={() => {
-              setEditing(null);
-              setFormOpen(true);
-            }}
-          >
-            <PlusIcon className="size-4" />
-            Add product
-          </Button>
-        </div>
+        {!readOnly && (
+          <div>
+            <Button
+              variant="outline"
+              className="cursor-pointer"
+              // Disabled until the bundle is loaded: `updateProject` throws
+              // outright before then, and a create that cannot be written is
+              // better refused than reported as an error the user caused.
+              disabled={!project || saving}
+              onClick={() => {
+                setEditing(null);
+                setFormOpen(true);
+              }}
+            >
+              <PlusIcon className="size-4" />
+              Add product
+            </Button>
+          </div>
+        )}
       </div>
 
       <ProductFormDialog

@@ -13,10 +13,12 @@ import { FederationPanel } from "@/components/settings/FederationPanel";
 import { PositioningPanel } from "@/components/settings/PositioningPanel";
 import { ProductManagerPanel } from "@/components/settings/ProductManagerPanel";
 import { RepoLinksPanel } from "@/components/settings/RepoLinksPanel";
+import { SharePanel } from "@/components/settings/SharePanel";
 import { Button } from "@/components/ui/button";
 import { isHostedProjectId } from "@/lib/data/remote-provider";
 import { isSeedProjectId } from "@/lib/data/seed-project-id";
 import { useProject } from "@/lib/hooks/useProject";
+import { useProjectAccess } from "@/lib/hooks/useProjectAccess";
 import { useProjectId } from "@/lib/hooks/useProjectId";
 import { archiveProject } from "@/lib/utils/export";
 
@@ -48,6 +50,16 @@ export default function ProjectSettingsPage() {
    * flag keeps the answer available on the first render (lib/data/routing-provider.ts).
    */
   const hosted = isHostedProjectId(id);
+  /**
+   * Whether this is the user's own project. A reader of a shared project sees
+   * its settings page but none of what changes the project or who can reach it:
+   * the repository links, sharing, the products' editing and the Danger zone are
+   * the owner's. The access fails closed (`useCanEdit`), so an owner sees these
+   * appear once the server has answered rather than a reader seeing them flash.
+   * Local and seed projects are always the owner's.
+   */
+  const { access } = useProjectAccess();
+  const isOwner = access === "owner";
 
   async function handleDelete() {
     if (deleting) return;
@@ -92,25 +104,43 @@ export default function ProjectSettingsPage() {
     <>
       <PageShell title="Settings">
         <PageSurface maxWidth="max-w-3xl" contentClassName="flex flex-col gap-10">
-          <section className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <h2 className="text-lg font-semibold">Linked repositories</h2>
-              <p className="text-sm text-muted-foreground">
-                Pull requests in these repositories can move {title}&rsquo;s acceptances. Naming
-                the platform a repository — or one folder of it — builds for means a merge there
-                marks only that platform shipped.
-              </p>
-            </div>
-            {hosted ? (
-              <RepoLinksPanel projectId={id} />
-            ) : (
-              <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                This project lives in this browser, so there is no account for a repository link
-                to hang off. Move it to your account from the projects page and the links appear
-                here.
-              </p>
-            )}
-          </section>
+          {/* Sharing is hosted-only (a browser-held project has no account to
+              share from) and the owner's alone. */}
+          {hosted && isOwner && (
+            <section className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <h2 className="text-lg font-semibold">Share</h2>
+                <p className="text-sm text-muted-foreground">
+                  Give someone read-only access to {title} by their GitHub username. It shows up in
+                  their projects the next time they open Arkaik, and you can take it back whenever
+                  you like.
+                </p>
+              </div>
+              <SharePanel projectId={id} />
+            </section>
+          )}
+
+          {isOwner && (
+            <section className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <h2 className="text-lg font-semibold">Linked repositories</h2>
+                <p className="text-sm text-muted-foreground">
+                  Pull requests in these repositories can move {title}&rsquo;s acceptances. Naming
+                  the platform a repository — or one folder of it — builds for means a merge there
+                  marks only that platform shipped.
+                </p>
+              </div>
+              {hosted ? (
+                <RepoLinksPanel projectId={id} />
+              ) : (
+                <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+                  This project lives in this browser, so there is no account for a repository link
+                  to hang off. Move it to your account from the projects page and the links appear
+                  here.
+                </p>
+              )}
+            </section>
+          )}
 
           <section className="flex flex-col gap-3">
             <div className="flex flex-col gap-1">
@@ -144,7 +174,12 @@ export default function ProjectSettingsPage() {
             {/* The panel reads the node list itself: member counts and the
                 reassignment a deletion offers both need it, and nothing else
                 on this page does. */}
-            <ProductManagerPanel projectId={id} project={project} updateProject={updateProject} />
+            <ProductManagerPanel
+              projectId={id}
+              project={project}
+              updateProject={updateProject}
+              readOnly={!isOwner}
+            />
           </section>
 
           <section className="flex flex-col gap-3">
@@ -174,7 +209,7 @@ export default function ProjectSettingsPage() {
           {/* The seed's own archiveProject rejects with an error (the provider
               is the backstop), but a control that always fails isn't a
               control — the UI just doesn't offer deletion for the public map. */}
-          {!isSeedProjectId(id) && (
+          {!isSeedProjectId(id) && isOwner && (
             <section className="flex flex-col gap-3">
               <div className="flex flex-col gap-1">
                 <h2 className="text-lg font-semibold text-destructive">Danger zone</h2>
@@ -204,7 +239,7 @@ export default function ProjectSettingsPage() {
         </PageSurface>
       </PageShell>
 
-      {!isSeedProjectId(id) && (
+      {!isSeedProjectId(id) && isOwner && (
         <DeleteConfirmDialog
           open={deleteOpen}
           onOpenChange={(open) => {
