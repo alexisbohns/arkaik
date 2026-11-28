@@ -129,6 +129,7 @@
     "test:auth-errors": "node tests/services/auth-errors.test.js",
     "test:tokens": "node tests/services/token-auth.test.js",
     "test:graph": "node tests/services/graph-api.test.js",
+    "test:graph-shares": "node tests/services/graph-shares.test.js",
     "test:graph-etag": "node tests/services/graph-etag.test.js",
     "test:graph-restore": "node tests/services/graph-restore.test.js",
     "test:github": "node tests/services/github-webhook.test.js",

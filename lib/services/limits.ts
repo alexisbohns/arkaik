@@ -69,3 +69,10 @@ export function getHostedLimitsForTier(tier: string | null | undefined): HostedL
   }
   return HOSTED_LIMITS.synk;
 }
+
+/**
+ * The most people one hosted project can be shared with (read-only sharing,
+ * db/migrations/014_project_shares.sql). A guard against runaway fan-out, not a
+ * tier dimension: it is the same for every tier.
+ */
+export const MAX_SHARES_PER_PROJECT = 25;

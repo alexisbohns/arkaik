@@ -71,6 +71,7 @@ function loadGraphApi() {
     ["@/lib/services/graph/screenshots", "./screenshots.js"],
     ["@/lib/services/graph/restore", "./restore.js"],
     ["@/lib/services/graph/store", "./store.js"],
+    ["@/lib/services/graph/shares", "./shares.js"],
     ["@/lib/services/graph/read-route", "./read-route.js"],
     ["@/lib/services/graph/journal-page-query", "./journal-page-query.js"],
     ["@/lib/pollen/map", "./pollen-map.js"],
@@ -111,6 +112,9 @@ function loadGraphApi() {
   write("screenshots.js", transpile(src("lib", "services", "graph", "screenshots.ts"), "screenshots.ts", COMMON));
   write("restore.js", transpile(src("lib", "services", "graph", "restore.ts"), "restore.ts", COMMON));
   write("store.js", transpile(src("lib", "services", "graph", "store.ts"), "store.ts", COMMON));
+  // Project sharing (db/migrations/014_project_shares.sql): the share store.
+  // Imports only db + limits, both real above.
+  write("shares.js", transpile(src("lib", "services", "graph", "shares.ts"), "shares.ts", COMMON));
   write("read-route.js", transpile(src("lib", "services", "graph", "read-route.ts"), "read-route.ts", COMMON));
   // The paged journal's query parser (#429) — pure, over @arkaik/schema.
   write(
@@ -161,6 +165,7 @@ function loadGraphApi() {
 
   return {
     store: req("store.js"),
+    shares: req("shares.js"),
     tokens: req("tokens.js"),
     owners: req("owners.js"),
     setSession: authStub.__setSession,
