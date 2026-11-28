@@ -168,7 +168,41 @@ One seam answers "who is calling?" for every route: `getCaller()` in `lib/servic
 
 - **Two kinds of caller.** An interactively signed-in human (Auth.js session) or a machine holding a bearer token (`Authorization: Bearer …`, minted in project settings and stored hashed in `api_tokens`).
 - **Scopes.** `graph:read` and `graph:write` are the agent plane; `synk` is the backup API. Three append-only scopes exist for credentials that live in a public repository's CI secrets, and none is a default: `quality:append` opens `…/quality/events` for a batch of trips, `release:append` opens `…/live` (issue #424), and `screenshot:append` opens `…/screenshots` for a batch of CI screenshot URLs. A token carries the scopes it was minted with; a session caller carries all of them — scopes exist to limit machines, not people. A caller without the scope gets `403 { error: "insufficient_scope", required }`. The three append doors name their append scope in `required` — the narrowest one that opens them — and `…/quality/events` names `graph:write` instead once it has parsed a batch that holds more than trips.
-- **Owner scoping, not user scoping.** Every statement filters on the caller's owner ids (`lib/services/owners.ts`), so shared ownership works and a project belonging to another owner is `404`, never `403` — the API cannot be used to probe for project ids.
+- **Owner scoping, not user scoping.** Every write statement filters on the caller's owner ids (`lib/services/owners.ts`), so shared ownership works and a project belonging to another owner is `404`, never `403` — the API cannot be used to probe for project ids. A **read** is scoped by owner ids *or* a share (below).
+
+### Tenancy: owned, or shared read-only
+
+An owner can share a hosted project with another person **by GitHub account, read-only** (`db/migrations/014_project_shares.sql`, `lib/services/graph/shares.ts`). The model is deliberately small.
+
+- **Reads are owned *or* shared.** The read scope (`READ_SCOPE` in `store.ts`, driven by a `ReadAccess` value from `lib/services/graph/access.ts`) matches a project the caller owns, or one with a `project_shares` row addressed to the caller's GitHub account. It covers every read in the table above, the conditional `304` path included — a reader's `If-None-Match` answers exactly as the owner's does — and an archived shared project still reads. `GET /api/graph/projects` lists both, each row carrying `access: "owner" | "viewer"`; a viewer row also carries `sharedBy`.
+- **Writes are owner-only.** Writes keep taking bare `ownerIds`, so a share can never carry one. A reader who attempts any write gets `403 { error: "read_only" }` — not a `404`, because they can already see the project. `refuseReaderWrite` (`lib/services/graph/write-guard.ts`) is the first thing every write handler does after its scope check and before any body parse; a source-asserting test fails the build if a write verb is added without it. The repo-link routes (`…/repos` GET, POST and DELETE) refuse a reader too: the listing stays owner-only.
+- **A stranger is still a `404`.** A project the caller neither owns nor has been shared gets `404 { error: "not_found" }`, never `403`, so the API cannot be used to probe for ids.
+- **Tokens never match shares.** A share is addressed to a GitHub account id, and a bearer-token caller always carries `githubAccountId: null`. An agent token therefore reads and writes exactly what its owner's ids reach, and nothing shared — and a token holder cannot widen who reads a project (see `session_required` below). Internal callers that act as the owner (the GitHub webhook, the PR planner) use `ownerOnly(ownerIds)`.
+- **A share is keyed on GitHub's numeric account id, not the login.** `(project_id, provider, provider_account_id)`, where the id is the same text as `accounts."providerAccountId"`. A rename on GitHub moves nothing, and an invite made before the invitee ever signed in works the moment they first do (the project appears in their first listing). The only `role` is `viewer`.
+- **`sharedBy` is the inviter's *current* `users.name`**, or `"another Arkaik user"` when they have none — never an email, never the owner's display name.
+
+| Endpoint | Who | Behavior |
+|---|---|---|
+| `GET /api/graph/projects/{id}/shares` | owner, session | `{ shares }` — each with `login`, `providerAccountId`, `role`, `createdAt` |
+| `POST /api/graph/projects/{id}/shares` | owner, session | `{ login }` — share with a GitHub user. `@Alice `, `alice` and `ALICE` all resolve to the same account (the lookup returns GitHub's canonical casing and numeric id), so a repeat is idempotent. `201 { share }` when new, `200 { share }` when already shared |
+| `DELETE /api/graph/projects/{id}/shares?account=<providerAccountId>` | owner, session | Revoke. `204`; takes effect on the reader's next request |
+| `GET /api/graph/projects/{id}/access` | `graph:read`, session or token | `{ access: "owner" }` or `{ access: "viewer", sharedBy }` — what the app uses to tell a reader from an owner |
+
+Refusals on the shares routes (all bodies are `{ error, message? }`):
+
+| Status | `error` | When |
+|---|---|---|
+| `401` | `unauthorized` | no caller |
+| `403` | `session_required` | a bearer token (any scope) — share management is a human decision |
+| `404` | `not_found` | a stranger, a missing project, or `DELETE` of an account that is not shared |
+| `403` | `read_only` | a reader asking who else can see the project |
+| `400` | `invalid_json`, `invalid_login`, `invalid_account` | an unreadable body, a string that cannot be a GitHub login, or `DELETE` without `?account=` |
+| `404` | `unknown_github_user` | GitHub has no such login |
+| `502` | `github_unavailable` | GitHub answered with a rate limit, a 5xx, or nothing within five seconds — retry, it does not mean the user is missing. `GITHUB_TOKEN` (optional) lifts the unauthenticated 60-per-hour limit |
+| `400` | `cannot_share_with_self` | the login is the caller's own GitHub account |
+| `409` | `share_limit` | the project already has 25 shares (`MAX_SHARES_PER_PROJECT`) |
+
+Invites are serialized per project, so the cap holds under concurrent requests. The lookup (`lib/services/github/users.ts`) takes one injectable `fetch`, so no test reaches the real API.
 
 ### Write path
 

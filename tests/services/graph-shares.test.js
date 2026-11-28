@@ -572,6 +572,15 @@ async function main() {
       check("lookupGithubUser maps a network error to unavailable", lookupNet.ok === false && lookupNet.reason === "unavailable", JSON.stringify(lookupNet));
       const lookup500 = await users.lookupGithubUser("x", async () => new Response("", { status: 503 }));
       check("lookupGithubUser maps a non-404 failure to unavailable", lookup500.ok === false && lookup500.reason === "unavailable", JSON.stringify(lookup500));
+      // A hung GitHub must not hang the invite: the lookup hands fetch a timeout signal,
+      // and the abort it raises lands as `unavailable` like any other failed fetch.
+      let seenSignal;
+      const lookupAbort = await users.lookupGithubUser("hung", async (_url, init) => {
+        seenSignal = init.signal;
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      });
+      check("lookupGithubUser passes an AbortSignal to fetch", seenSignal instanceof AbortSignal && !seenSignal.aborted, String(seenSignal));
+      check("lookupGithubUser maps a timed-out fetch to unavailable", lookupAbort.ok === false && lookupAbort.reason === "unavailable", JSON.stringify(lookupAbort));
 
       const SO = await seedUser(client, "owner");
       const SR = await seedUser(client, "reader");

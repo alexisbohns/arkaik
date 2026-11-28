@@ -35,7 +35,8 @@ export type GithubUserLookup =
  * Resolve a (normalized) login through GitHub's public users endpoint. A 404 is
  * "no such user"; anything else that is not a success — a rate limit, a 5xx, a
  * network failure, an unreadable body — is "unavailable", so the owner is told
- * to retry rather than that the person does not exist.
+ * to retry rather than that the person does not exist. The request gives up
+ * after five seconds, which lands as "unavailable" too.
  */
 export async function lookupGithubUser(
   login: string,
@@ -52,6 +53,8 @@ export async function lookupGithubUser(
     const res = await fetchImpl(`https://api.github.com/users/${encodeURIComponent(login)}`, {
       method: "GET",
       headers,
+      // A hung GitHub must not hang the invite: the abort throws, and a throw is "unavailable".
+      signal: AbortSignal.timeout(5000),
     });
     if (res.status === 404) return { ok: false, reason: "not_found" };
     if (!res.ok) return { ok: false, reason: "unavailable" };
