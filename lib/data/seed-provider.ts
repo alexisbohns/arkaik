@@ -85,6 +85,11 @@ export function createSeedProvider(loadBundle: () => ProjectBundle): DataProvide
       return matchesProject(id) ? structuredClone(ensure()) : undefined;
     },
 
+    // The public sandbox is nobody's shared project: whoever opens it owns it.
+    async getProjectAccess() {
+      return { access: "owner" };
+    },
+
     async listProjects() {
       const current = ensure();
       return [

@@ -467,6 +467,12 @@ jobs:
       - name: Weighing browser-provider tests (append, fold, refusal, export/import)
         run: npm run test:weighing-provider
 
+      # What the client knows about its own access to a project (read-only
+      # sharing): the access read and its 404, the listing's access/sharedBy,
+      # local and seed as owner, the routing, and the fail-closed derivation.
+      - name: Project access tests (access read, listing, routing, fail-closed)
+        run: npm run test:project-access
+
       - name: Projects page section + create-target routing
         run: npm run test:project-sections
 

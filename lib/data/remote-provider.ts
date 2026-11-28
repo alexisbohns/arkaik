@@ -3,6 +3,7 @@ import type { JournalPage, MutationOp, WeighingEventInput } from "@arkaik/schema
 import type {
   DataProvider,
   JournalProjection,
+  ProjectAccessInfo,
   JournalStats,
   MutationResult,
   ReadJournalPageOptions,
@@ -212,6 +213,8 @@ export function createRemoteProvider(options: RemoteProviderOptions = {}): DataP
           createdAt: string;
           updatedAt: string;
           anatomy?: ProjectAnatomy;
+          access?: ProjectAccessInfo["access"];
+          sharedBy?: string;
         }>;
       }>("/projects");
       return projects.map((p) => ({
@@ -225,7 +228,23 @@ export function createRemoteProvider(options: RemoteProviderOptions = {}): DataP
         edgeCount: p.edgeCount,
         hosted: true,
         ...(p.anatomy ? { anatomy: p.anatomy } : {}),
+        ...(p.access ? { access: p.access } : {}),
+        ...(p.sharedBy ? { sharedBy: p.sharedBy } : {}),
       }));
+    },
+
+    async getProjectAccess(id: string): Promise<ProjectAccessInfo | undefined> {
+      try {
+        const { access, sharedBy } = await request<ProjectAccessInfo>(
+          `/projects/${encodeURIComponent(id)}/access`,
+        );
+        return { access, ...(sharedBy ? { sharedBy } : {}) };
+      } catch (err) {
+        // Only a 404 means "no access": a stranger and a revoked reader both
+        // get one. A 401 or a 500 must surface, not read as a revocation.
+        if (err instanceof RemoteProviderError && err.status === 404) return undefined;
+        throw err;
+      }
     },
 
     async saveProject(bundle: ProjectBundle): Promise<void> {

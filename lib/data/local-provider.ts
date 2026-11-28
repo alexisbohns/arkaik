@@ -184,6 +184,11 @@ export const localProvider: DataProvider = {
     return weighing === withQuality.weighing ? withQuality : { ...withQuality, weighing };
   },
 
+  /** A browser-local project is always the user's own. */
+  async getProjectAccess() {
+    return { access: "owner" as const };
+  },
+
   /**
    * Summaries, each with its anatomy (species, platforms, journal events per
    * month — lib/data/project-anatomy.ts) for the projects page's cards. The

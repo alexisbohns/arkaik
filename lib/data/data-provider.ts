@@ -12,6 +12,13 @@ import type { ProjectAnatomy } from "./project-anatomy";
  * untenable against a server — so the listing now carries counts instead of
  * contents.
  */
+/**
+ * What the signed-in user may do to a hosted project: `owner` writes it,
+ * `viewer` reads a project another user shared read-only. `sharedBy` is the
+ * inviter's name and rides only on a viewer's answer.
+ */
+export type ProjectAccessInfo = { access: "owner" | "viewer"; sharedBy?: string };
+
 export interface ProjectSummary {
   project: Project;
   nodeCount: number;
@@ -26,6 +33,14 @@ export interface ProjectSummary {
    * not say; the card then draws without it.
    */
   anatomy?: ProjectAnatomy;
+  /**
+   * Hosted listings only: `viewer` for a project shared with the user
+   * read-only, `owner` for their own. Absent on local and seed rows (always
+   * the user's own) and on a server that predates sharing.
+   */
+  access?: ProjectAccessInfo["access"];
+  /** Only on a `viewer` row: who shared the project. */
+  sharedBy?: string;
 }
 
 /**
@@ -94,6 +109,14 @@ export interface DataProvider {
   listProjects(): Promise<ProjectSummary[]>;
   saveProject(bundle: ProjectBundle): Promise<void>;
   archiveProject(id: string): Promise<void>;
+
+  /**
+   * The user's access to a project. Local and seed projects are always the
+   * user's own (`owner`); the hosted provider asks the server and answers
+   * `undefined` for a project the user cannot read at all (a stranger, or a
+   * reader whose share was revoked — the server answers both with a 404).
+   */
+  getProjectAccess(id: string): Promise<ProjectAccessInfo | undefined>;
 
   getNodes(projectId: string): Promise<Node[]>;
   getEdges(projectId: string): Promise<Edge[]>;

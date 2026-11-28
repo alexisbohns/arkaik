@@ -63,6 +63,7 @@ export function createRoutingProvider(options: RoutingProviderOptions): DataProv
 
   return {
     getProject: (id) => forProject(id).getProject(id),
+    getProjectAccess: (id) => forProject(id).getProjectAccess(id),
 
     /**
      * The only method that spans both backends. A hosted-side failure (offline,

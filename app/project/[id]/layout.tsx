@@ -20,6 +20,7 @@ import {
 import { useNodes } from "@/lib/hooks/useNodes";
 import { useEffectiveProduct } from "@/lib/hooks/useProductScope";
 import { useProject } from "@/lib/hooks/useProject";
+import { ProjectAccessProvider } from "@/lib/hooks/useProjectAccess";
 import { useProjectId } from "@/lib/hooks/useProjectId";
 import { useProjectExport } from "@/lib/hooks/useProjectExport";
 import {
@@ -39,10 +40,13 @@ export default function ProjectLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const id = useProjectId();
   return (
-    <ProjectPanelsProvider>
-      <ProjectChrome>{children}</ProjectChrome>
-    </ProjectPanelsProvider>
+    <ProjectAccessProvider projectId={id}>
+      <ProjectPanelsProvider>
+        <ProjectChrome>{children}</ProjectChrome>
+      </ProjectPanelsProvider>
+    </ProjectAccessProvider>
   );
 }
 
