@@ -428,6 +428,11 @@ async function main() {
 
     const archivedId = await createFor(WO);
     await shares.addShare({ projectId: archivedId, providerAccountId: "9100001", login: "wreader", invitedBy: WO });
+    // The reader can read it before the owner archives it — capture its ETag.
+    setSession(sessionFor(WR));
+    const preArchive = await api.GET_PROJECT(new Request(url(archivedId)), ctx(archivedId));
+    check("archived: the reader reads the shared project before it is archived", preArchive.status === 200, String(preArchive.status));
+    const preArchiveEtag = preArchive.headers.get("etag");
     setSession(sessionFor(WO));
     const archiveRes = await api.DELETE_PROJECT(new Request(url(archivedId), { method: "DELETE" }), ctx(archivedId));
     check("writes: the owner archived a project", archiveRes.status === 204, String(archiveRes.status));
@@ -435,16 +440,32 @@ async function main() {
       "projectAccess: an archived project still resolves for its owner",
       (await store.projectAccess(archivedId, { ownerIds: WOwnerIds, githubAccountId: null })) === "owner",
     );
+    const ownerArchivedGet = await api.GET_PROJECT(new Request(url(archivedId)), ctx(archivedId));
+    check("archived: the owner still reads their archived project (200)", ownerArchivedGet.status === 200, String(ownerArchivedGet.status));
     check(
-      "projectAccess: an archived project still resolves for its reader",
-      (await store.projectAccess(archivedId, { ownerIds: WReaderIds, githubAccountId: "9100001" })) === "viewer",
+      "projectAccess: an archived project is null for its reader — archiving takes it away",
+      (await store.projectAccess(archivedId, { ownerIds: WReaderIds, githubAccountId: "9100001" })) === null,
     );
     setSession(sessionFor(WR));
+    const readerArchivedGet = await api.GET_PROJECT(new Request(url(archivedId)), ctx(archivedId));
+    check("archived: the reader's GET is 404", readerArchivedGet.status === 404, String(readerArchivedGet.status));
+    const readerArchivedCond = await api.GET_PROJECT(
+      new Request(url(archivedId), { headers: { "if-none-match": preArchiveEtag } }),
+      ctx(archivedId),
+    );
+    check("archived: the reader's conditional GET is 404, not 304", readerArchivedCond.status === 404, String(readerArchivedCond.status));
+    const readerArchivedExport = await api.EXPORT(new Request(url(archivedId, "/export")), ctx(archivedId));
+    check("archived: the reader's export is 404", readerArchivedExport.status === 404, String(readerArchivedExport.status));
+    const readerListAfterArchive = await (await api.LIST_PROJECTS(new Request(`${ORIGIN}/api/graph/projects`))).json();
+    check(
+      "archived: the reader's listing no longer carries it",
+      !readerListAfterArchive.projects.some((p) => p.id === archivedId),
+    );
     const archivedWrite = await api.MUTATE(
       jsonReq(url(archivedId, "/mutations"), "POST", { ops: [{ op: "create_node", node: { id: "V-z", project_id: "gp", species: "view", title: "z", status: "idea", platforms: ["web"] } }] }),
       ctx(archivedId),
     );
-    check("writes: a reader of an ARCHIVED project is still refused 403", archivedWrite.status === 403, String(archivedWrite.status));
+    check("writes: a reader of an ARCHIVED project is refused like a stranger (404)", archivedWrite.status === 404, String(archivedWrite.status));
 
     // Every write handler, called as the reader with a body that WOULD work for
     // the owner. The state must not move: not the version, not one event.
