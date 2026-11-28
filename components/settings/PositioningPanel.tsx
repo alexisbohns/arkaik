@@ -148,8 +148,10 @@ export function PositioningPanel({ projectId }: { projectId: string }) {
         </p>
       )}
       {/* One disabled fieldset turns every checkbox, weight and wording below
-          into a reading for someone who cannot save it. */}
-      <fieldset disabled={!canEdit} className="contents">
+          into a reading for someone who cannot save it. The named group lets
+          the labels fade with it: a disabled box alone barely reads as one.
+          (Only this fieldset carries the name, so nesting cannot misfire.) */}
+      <fieldset disabled={!canEdit} className="group/positioning contents">
       {(ruler.groups ?? []).map((group) => (
         <fieldset key={group.id} data-positioning-tier={group.id} className="flex flex-col gap-3">
           <legend className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{group.title}</legend>
@@ -161,9 +163,10 @@ export function PositioningPanel({ projectId }: { projectId: string }) {
               return (
                 <div key={criterion.id} data-positioning-element={criterion.id} data-on={row.on ? "true" : "false"} className="flex flex-col gap-2">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <label className="flex items-center gap-2 text-sm font-medium">
+                    <label className="flex items-center gap-2 text-sm font-medium group-disabled/positioning:text-muted-foreground">
                       <Checkbox
                         checked={row.on}
+                        className="disabled:cursor-default disabled:opacity-40"
                         aria-describedby={`positioning-definition-${criterion.id}`}
                         onCheckedChange={(checked) => patch(criterion.id, { on: checked === true })}
                       />

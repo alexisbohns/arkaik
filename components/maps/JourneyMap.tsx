@@ -16,7 +16,7 @@ import { JourneyCanvas } from "@/components/graph/JourneyCanvas";
 import type { CanvasFocus } from "@/components/graph/Canvas";
 import { MapCanvasControls } from "@/components/maps/MapCanvasControls";
 import { MapDisplayPopover } from "@/components/maps/MapDisplayPopover";
-import { withReaderDisplay } from "@/components/maps/reader-display";
+import { useReaderDisplay, withReaderDisplay } from "@/components/maps/reader-display";
 import { EdgeTypeDialog } from "@/components/graph/EdgeTypeDialog";
 import { DeleteConfirmDialog } from "@/components/graph/DeleteConfirmDialog";
 import { PageError } from "@/components/layout/PageError";
@@ -80,7 +80,6 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
   // A reader of a shared project browses the journey: no create, connect,
   // delete or insert, and display changes stay in this tab (see below).
   const canEdit = useCanEdit();
-  const [readerDisplay, setReaderDisplay] = useState<MapDisplayOptions>({});
 
   // `null` until the first toggle: before that, the first top-level flow is
   // open so a fresh project opens on a real map instead of a bare root.
@@ -128,6 +127,7 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
   // Built-in maps have no stored definition to carry a `display`, so the id is
   // what the override record is keyed by — the anonymous mount is the Journey.
   const mapId = definition?.id ?? "journey";
+  const [readerDisplay, setReaderDisplay] = useReaderDisplay(projectId, mapId);
   const display = useMemo(
     () => resolveMapDisplay({ id: mapId, display: definition?.display }, withReaderDisplay(projectBundle?.project, mapId, readerDisplay)),
     [definition?.display, mapId, projectBundle?.project, readerDisplay],
@@ -566,9 +566,9 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
   const handleDisplayChange = useCallback(
     async (patch: MapDisplayOptions) => {
       // A reader cannot save the project's display: they still get to look
-      // through their own, for as long as the tab lives.
+      // through their own, kept in this browser.
       if (!canEdit) {
-        setReaderDisplay((current) => ({ ...current, ...patch }));
+        setReaderDisplay(patch);
         return;
       }
       if (!projectBundle) return;
@@ -591,7 +591,7 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
         toast.error(`Unable to save display preference: ${message}`);
       }
     },
-    [canEdit, mapId, projectBundle, updateProject],
+    [canEdit, mapId, projectBundle, setReaderDisplay, updateProject],
   );
 
   const handleConnect = useCallback((connection: Connection) => {

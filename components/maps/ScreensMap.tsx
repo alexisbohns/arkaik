@@ -41,6 +41,7 @@ import { useNodeRelations } from "@/lib/hooks/useNodeRelations";
 import { usePlatformHotkeys } from "@/lib/hooks/usePlatformHotkeys";
 import { useNodes } from "@/lib/hooks/useNodes";
 import { useProject } from "@/lib/hooks/useProject";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import { useEffectiveProduct } from "@/lib/hooks/useProductScope";
 import { usePageNodeHandler } from "@/lib/hooks/usePageCommands";
 import { useProjectPanels } from "@/lib/hooks/useProjectPanels";
@@ -193,6 +194,8 @@ function screensAnnouncement(lens: WallLens, gaps: number, gapsOnly: boolean): s
  */
 export function ScreensMap({ projectId, definition }: ScreensMapProps) {
   const { openNode, entries, addressedNodeId } = useProjectPanels();
+  // Copy only: a reader is not told they can add a screenshot (they cannot).
+  const canEdit = useCanEdit();
   const {
     nodes: dataNodes,
     loading: nodesLoading,
@@ -765,8 +768,8 @@ export function ScreensMap({ projectId, definition }: ScreensMapProps) {
                 >
                   <ImageOffIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span>
-                    No screenshots yet. CI records them with <code className="font-mono">arkaik shot</code>, and
-                    anyone can add one from a view&apos;s panel.
+                    No screenshots yet. CI records them with <code className="font-mono">arkaik shot</code>
+                    {canEdit ? <>, and you can add one from a view&apos;s panel.</> : "."}
                   </span>
                 </div>
               )}
