@@ -49,10 +49,48 @@ function stubFetch(routes) {
   return { fetchImpl, calls };
 }
 
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** Lets every fetch, the persister's scheduled writes and the cache's deferred cleanup run. */
+async function settle(client) {
+  for (let i = 0; i < 50; i++) {
+    await tick();
+    if (client.isFetching() === 0) {
+      for (let j = 0; j < 5; j++) await tick();
+      if (client.isFetching() === 0) return;
+    }
+  }
+}
+
+function memoryStorage() {
+  const rows = new Map();
+  return {
+    rows,
+    getItem: async (key) => rows.get(key),
+    setItem: async (key, value) => {
+      rows.set(key, structuredClone(value));
+    },
+    removeItem: async (key) => {
+      rows.delete(key);
+    },
+    entries: async () => [...rows.entries()],
+  };
+}
+
+const ISO = "2026-01-01T00:00:00.000Z";
+const makeBundle = (id) => ({
+  schema_version: 3,
+  project: { id, title: id, created_at: ISO, updated_at: ISO },
+  nodes: [{ id: "V-a", project_id: id, species: "view", title: "a", status: "idea", platforms: ["web"] }],
+  edges: [],
+});
+
 const SEED_PATH = path.join(__dirname, "..", "..", "seed", "arkaik-self-map.json");
 
 async function main() {
-  const { queries, remote } = loadProjectQueries();
+  const loadedHandles = loadProjectQueries();
+  const { queries, remote } = loadedHandles;
+  const journalQueryOptionsFor = (id) => queries.journalQueryOptions(id, null);
 
   // --- remote: getProjectAccess ----------------------------------------------
   {
@@ -156,6 +194,128 @@ async function main() {
     check("an empty id is the owner (no hosted project to protect)", read("", undefined, true).access === "owner");
   }
 
+
+  // --- the reader's refusal ---------------------------------------------------------------------
+  {
+    const { toasts } = loadedHandles;
+    const refuse = (body) => async () => json(403, body);
+    const mutate = (body) => remote.createRemoteProvider({ fetchImpl: refuse(body) }).applyMutations("prj_a", []);
+
+    toasts.length = 0;
+    let thrown = null;
+    try {
+      await mutate({ error: "read_only" });
+    } catch (err) {
+      thrown = err;
+    }
+    check(
+      "a 403 read_only toasts the exact copy, once",
+      toasts.length === 1 && toasts[0] === "This project is shared with you read-only.",
+      JSON.stringify(toasts),
+    );
+    check(
+      "…and the write still rejects, with the server's body",
+      thrown instanceof remote.RemoteProviderError && thrown.status === 403 && thrown.body.error === "read_only",
+    );
+
+    toasts.length = 0;
+    for (const [status, body] of [[403, { error: "session_required" }], [404, { error: "not_found" }], [500, { error: "read_only" }]]) {
+      try {
+        await remote.createRemoteProvider({ fetchImpl: async () => json(status, body) }).applyMutations("prj_a", []);
+      } catch {
+        /* expected */
+      }
+    }
+    check("any other refusal stays silent", toasts.length === 0, JSON.stringify(toasts));
+  }
+
+  // --- a revoked reader's cache -------------------------------------------------------------------
+  {
+    const { bundleKey, bundleQueryOptions, journalKey, journalStatsKey, journalPagesKey, projectAccessKey, projectsKey } = queries;
+    const { createQueryClient, setQueryClientForTests } = loadedHandles.queryClient;
+    const hosted = "prj_x";
+    const clients = [];
+    const entry = (id) => ({ bundle: makeBundle(id), version: "1", etag: 'W/"1.0"' });
+    const refetch = async (client, id) => {
+      await client.fetchQuery({ ...bundleQueryOptions(id), staleTime: 0 }).catch(() => undefined);
+      await settle(client);
+    };
+
+    // The server now says 404 for everything.
+    loadedHandles.setProvider({ getProject: async () => undefined });
+
+    const client = createQueryClient();
+    clients.push(client);
+    setQueryClientForTests(client);
+    client.setQueryData(bundleKey(hosted), entry(hosted));
+    client.setQueryData(journalKey(hosted, null), { events: [], etag: null });
+    client.setQueryData(journalStatsKey(hosted), { stats: {}, etag: null });
+    client.setQueryData(journalPagesKey(hosted, null), { pages: [], pageParams: [] });
+    client.setQueryData(projectAccessKey(hosted), { access: "viewer", sharedBy: "Alice" });
+    client.setQueryData(bundleKey("prj_other"), entry("prj_other"));
+    client.setQueryData(projectsKey(), []);
+    await refetch(client, hosted);
+
+    check("a loaded hosted project that now 404s loses its bundle", client.getQueryData(bundleKey(hosted)) === undefined);
+    check(
+      "…its journals, stats, pages and access answer too",
+      [journalKey(hosted, null), journalStatsKey(hosted), journalPagesKey(hosted, null), projectAccessKey(hosted)].every(
+        (k) => client.getQueryData(k) === undefined,
+      ),
+    );
+    check("…while another project's cache is untouched", client.getQueryData(bundleKey("prj_other")) !== undefined);
+    check("…and the projects list is invalidated, so the project leaves it", client.getQueryState(projectsKey())?.isInvalidated === true);
+
+    // A project that never loaded is just not found: nothing to revoke.
+    const fresh = createQueryClient();
+    clients.push(fresh);
+    setQueryClientForTests(fresh);
+    fresh.setQueryData(projectsKey(), []);
+    await refetch(fresh, "prj_never");
+    check("a 404 on a project never loaded stays a null entry", fresh.getQueryData(bundleKey("prj_never")) === null);
+    check("…and does not invalidate the list", fresh.getQueryState(projectsKey())?.isInvalidated === false);
+
+    // A local project that goes missing is not a revoked share.
+    const local = createQueryClient();
+    clients.push(local);
+    setQueryClientForTests(local);
+    local.setQueryData(bundleKey("local-1"), entry("local-1"));
+    local.setQueryData(projectsKey(), []);
+    await refetch(local, "local-1");
+    check("a missing local project is left alone", local.getQueryData(bundleKey("local-1")) === null && local.getQueryState(projectsKey())?.isInvalidated === false);
+
+    // The persisted copy goes with it (Review Focus 5).
+    const { persistence } = loadedHandles;
+    const storage = memoryStorage();
+    const kept = createQueryClient();
+    clients.push(kept);
+    setQueryClientForTests(kept);
+    persistence.installQueryPersistence(kept, { storage, accountKnown: async () => "u1" });
+    loadedHandles.setProvider({
+      getProject: async () => {
+        throw new Error("hosted reads are conditional");
+      },
+      readProject: async (id) => ({ status: "fresh", value: makeBundle(id), etag: 'W/"1.0"', version: "1" }),
+      readJournal: async () => ({ status: "fresh", value: [], etag: null }),
+    });
+    await kept.fetchQuery(bundleQueryOptions(hosted));
+    await kept.fetchQuery(journalQueryOptionsFor(hosted));
+    await settle(kept);
+    check("the reader's visit kept a bundle and a journal row", storage.rows.size === 2, JSON.stringify([...storage.rows.keys()]));
+
+    // Next visit, after revocation: the row paints, the server says 404.
+    kept.removeQueries({ queryKey: ["project", hosted] });
+    loadedHandles.setProvider({ readProject: async () => ({ status: "missing" }), getProject: async () => undefined });
+    const observer = new loadedHandles.core.QueryObserver(kept, bundleQueryOptions(hosted));
+    const unsubscribe = observer.subscribe(() => {});
+    await settle(kept);
+    unsubscribe();
+    check("a revoked reader's next visit drops the persisted bundle and journal", storage.rows.size === 0, JSON.stringify([...storage.rows.keys()]));
+    check("…and the cached bundle is gone from memory too", kept.getQueryData(bundleKey(hosted)) === undefined);
+    setQueryClientForTests(null);
+    for (const c of clients) c.clear();
+  }
+
   for (const dir of [QUERIES_BUILD_DIR, LOCAL_BUILD_DIR, SEED_BUILD_DIR, ROUTING_BUILD_DIR]) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -165,6 +325,10 @@ async function main() {
     process.exit(1);
   }
   console.log("\nAll project-access tests passed.");
+  // A query removed from the cache while its last fetch settles re-arms its
+  // 30-minute gc timer (query-core's `scheduleGc` on a detached query). It is
+  // harmless in a browser and would only hold this process open.
+  process.exit(0);
 }
 
 main().catch((err) => {

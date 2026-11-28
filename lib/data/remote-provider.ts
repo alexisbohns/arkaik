@@ -1,4 +1,5 @@
 import type { JournalPage, MutationOp, WeighingEventInput } from "@arkaik/schema";
+import { toast } from "sonner";
 
 import type {
   DataProvider,
@@ -70,6 +71,9 @@ export interface RemoteProviderOptions {
   baseUrl?: string;
 }
 
+/** What a reader is told when the server refuses their write. */
+export const READ_ONLY_REFUSAL = "This project is shared with you read-only.";
+
 /** An error carrying the server's structured body, so callers can render findings. */
 export class RemoteProviderError extends Error {
   readonly status: number;
@@ -125,6 +129,13 @@ export function createRemoteProvider(options: RemoteProviderOptions = {}): DataP
     if (res.status === 304) return NOT_MODIFIED;
     if (!res.ok) {
       const body = await res.json().catch(() => null);
+      // A reader's write: the edit controls are already gone (Task 9's gates),
+      // so this is the backstop for one that slipped through or a stale tab
+      // after the share was downgraded. Say so once, in plain words, then
+      // throw as ever — the caller's own error handling still runs.
+      if (res.status === 403 && (body as { error?: string } | null)?.error === "read_only") {
+        toast(READ_ONLY_REFUSAL);
+      }
       throw new RemoteProviderError(res.status, body, messageFor(res.status, body));
     }
     return res;

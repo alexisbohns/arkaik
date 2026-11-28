@@ -94,6 +94,8 @@ export function createHostedQueryPersister(options: QueryPersistenceOptions): {
   persister: Persister;
   /** Drops expired and busted rows. */
   gc: () => Promise<void>;
+  /** Drops every kept row of one project, whatever account wrote it. */
+  forget: (projectId: string) => Promise<void>;
 } {
   const { storage, accountKnown, maxAgeMs = DEFAULT_MAX_AGE_MS } = options;
 
@@ -103,6 +105,15 @@ export function createHostedQueryPersister(options: QueryPersistenceOptions): {
   const dedupedStorage: AsyncStorage<PersistedQuery> | null = storage && {
     getItem: (key) => storage.getItem(key),
     async setItem(key, value) {
+      // `null` is a hosted read's "not found" — a project that never existed
+      // or one whose share was revoked. It is an answer, not data: keeping it
+      // would paint a "not found" on the next visit, and writing it over a
+      // row is how a revoked reader's stale copy must go. Drop the row.
+      if (value.state.data === null) {
+        written.delete(key);
+        await storage.removeItem(key);
+        return;
+      }
       if (written.get(key) === value.state.data) return;
       written.set(key, value.state.data);
       await storage.setItem(key, value);
@@ -152,10 +163,27 @@ export function createHostedQueryPersister(options: QueryPersistenceOptions): {
     if (account) await forAccount(account).persisterGc();
   }
 
-  return { persister, gc };
+  /**
+   * A revoked share's rows, all of them — the bundle, every journal
+   * projection and the stats — not only the ones this visit happened to read.
+   * Matched on the key each row stores, so no account's buster is needed.
+   */
+  async function forget(projectId: string) {
+    if (!dedupedStorage || !storage?.entries) return;
+    for (const [key, row] of await storage.entries()) {
+      if (!key.startsWith(`${STORAGE_PREFIX}-`)) continue;
+      const rowKey = (row as PersistedQuery | undefined)?.queryKey;
+      if (Array.isArray(rowKey) && rowKey[0] === "project" && rowKey[1] === projectId) {
+        await dedupedStorage.removeItem(key);
+      }
+    }
+  }
+
+  return { persister, gc, forget };
 }
 
 let installed: QueryPersistenceOptions | null = null;
+let forgetRows: ((projectId: string) => Promise<void>) | null = null;
 
 /**
  * Puts the persister on a client's default query options — once, before any
@@ -165,12 +193,22 @@ let installed: QueryPersistenceOptions | null = null;
 export function installQueryPersistence(client: QueryClient, options: QueryPersistenceOptions): void {
   if (installed) return;
   installed = options;
-  const { persister, gc } = createHostedQueryPersister(options);
+  const { persister, gc, forget } = createHostedQueryPersister(options);
+  forgetRows = forget;
   client.setDefaultOptions({
     ...client.getDefaultOptions(),
     queries: { ...client.getDefaultOptions().queries, persister },
   });
   void gc().catch((err: unknown) => console.error("[query-persistence] sweep failed:", err));
+}
+
+/**
+ * Forgets what was kept for one project — when the server says the user can no
+ * longer read it (a revoked share). Nothing installed (the server, a browser
+ * without IndexedDB) keeps nothing, so there is nothing to forget.
+ */
+export async function forgetPersistedProject(projectId: string): Promise<void> {
+  await forgetRows?.(projectId);
 }
 
 /** Forgets every kept row — on sign-out, so the next account starts clean. */
