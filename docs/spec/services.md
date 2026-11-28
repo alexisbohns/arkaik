@@ -174,7 +174,7 @@ One seam answers "who is calling?" for every route: `getCaller()` in `lib/servic
 
 An owner can share a hosted project with another person **by GitHub account, read-only** (`db/migrations/014_project_shares.sql`, `lib/services/graph/shares.ts`). The model is deliberately small.
 
-- **Reads are owned *or* shared.** The read scope (`READ_SCOPE` in `store.ts`, driven by a `ReadAccess` value from `lib/services/graph/access.ts`) matches a project the caller owns, or one with a `project_shares` row addressed to the caller's GitHub account. It covers every read in the table above, the conditional `304` path included — a reader's `If-None-Match` answers exactly as the owner's does — and an archived shared project still reads. `GET /api/graph/projects` lists both, each row carrying `access: "owner" | "viewer"`; a viewer row also carries `sharedBy`.
+- **Reads are owned *or* shared.** The read scope (`READ_SCOPE` in `store.ts`, driven by a `ReadAccess` value from `lib/services/graph/access.ts`) matches a project the caller owns, or one with a `project_shares` row addressed to the caller's GitHub account. It covers every read in the Read contract below, the conditional `304` path included — a reader's `If-None-Match` answers exactly as the owner's does — and an archived shared project still reads. `GET /api/graph/projects` lists both, each row carrying `access: "owner" | "viewer"`; a viewer row also carries `sharedBy`.
 - **Writes are owner-only.** Writes keep taking bare `ownerIds`, so a share can never carry one. A reader who attempts any write gets `403 { error: "read_only" }` — not a `404`, because they can already see the project. `refuseReaderWrite` (`lib/services/graph/write-guard.ts`) is the first thing every write handler does after its scope check and before any body parse; a source-asserting test fails the build if a write verb is added without it. The repo-link routes (`…/repos` GET, POST and DELETE) refuse a reader too: the listing stays owner-only.
 - **A stranger is still a `404`.** A project the caller neither owns nor has been shared gets `404 { error: "not_found" }`, never `403`, so the API cannot be used to probe for ids.
 - **Tokens never match shares.** A share is addressed to a GitHub account id, and a bearer-token caller always carries `githubAccountId: null`. An agent token therefore reads and writes exactly what its owner's ids reach, and nothing shared — and a token holder cannot widen who reads a project (see `session_required` below). Internal callers that act as the owner (the GitHub webhook, the PR planner) use `ownerOnly(ownerIds)`.
@@ -183,7 +183,7 @@ An owner can share a hosted project with another person **by GitHub account, rea
 
 | Endpoint | Who | Behavior |
 |---|---|---|
-| `GET /api/graph/projects/{id}/shares` | owner, session | `{ shares }` — each with `login`, `providerAccountId`, `role`, `createdAt` |
+| `GET /api/graph/projects/{id}/shares` | owner, session | `{ shares }` — each with `providerAccountId`, `login`, `createdAt` |
 | `POST /api/graph/projects/{id}/shares` | owner, session | `{ login }` — share with a GitHub user. `@Alice `, `alice` and `ALICE` all resolve to the same account (the lookup returns GitHub's canonical casing and numeric id), so a repeat is idempotent. `201 { share }` when new, `200 { share }` when already shared |
 | `DELETE /api/graph/projects/{id}/shares?account=<providerAccountId>` | owner, session | Revoke. `204`; takes effect on the reader's next request |
 | `GET /api/graph/projects/{id}/access` | `graph:read`, session or token | `{ access: "owner" }` or `{ access: "viewer", sharedBy }` — what the app uses to tell a reader from an owner |
@@ -195,7 +195,7 @@ Refusals on the shares routes (all bodies are `{ error, message? }`):
 | `401` | `unauthorized` | no caller |
 | `403` | `session_required` | a bearer token (any scope) — share management is a human decision |
 | `404` | `not_found` | a stranger, a missing project, or `DELETE` of an account that is not shared |
-| `403` | `read_only` | a reader asking who else can see the project |
+| `403` | `read_only` | a reader on any shares route (GET, POST or DELETE): they can see the project, not manage who else does |
 | `400` | `invalid_json`, `invalid_login`, `invalid_account` | an unreadable body, a string that cannot be a GitHub login, or `DELETE` without `?account=` |
 | `404` | `unknown_github_user` | GitHub has no such login |
 | `502` | `github_unavailable` | GitHub answered with a rate limit, a 5xx, or nothing within five seconds — retry, it does not mean the user is missing. `GITHUB_TOKEN` (optional) lifts the unauthenticated 60-per-hour limit |
@@ -249,7 +249,7 @@ Rules:
 - **`/journal/stats` counts with the browser's code.** The Overview's aggregate is `computeReleaseEventCounts` from `@arkaik/schema` — the same projection the page ran over the whole journal — not a SQL window, because a release's window follows `(ts, id)` order, a re-tagged version resolves to its latest marker, and a platform-scoped release counts only events touching that platform's nodes. Each row leaves Postgres reduced to `RELEASE_COUNT_EVENT_FIELDS`, and node platforms are read from the snapshot only when some release is platform-scoped. It shares `/journal`'s validator: an append moves the total, and node platforms move only with the version.
 - **`/journal/page` pages in time order, not arrival order.** It is the History page's read and the SQL twin of `pageJournal` in `@arkaik/schema`: newest first by `(ts, id)` — `orderEvents`' order reversed — keyset-paged on migration 012's `graph_events_project_time_idx`, whose expressions `getJournalPage` must spell exactly. Not `seq`: an append minted with an earlier timestamp (a merged PR's deliverable) arrives late but happened early, and History shows it where it happened. Event ids are unique per project, so the cursor is `[ts, id]` as JSON; `next` is what to send back as `before`, `null` on the last page. `families` filters by the History chips' type prefixes (`JOURNAL_FAMILIES`); a type no family claims appears only unfiltered. Every parameter fails **closed** with a `400` (`invalid_cursor`, `invalid_limit` outside 1–500, `invalid_families`) — a closed vocabulary of six is a typo, not a forward-compatible type, and a clamped limit would hand back a page the caller did not size for. Default limit 100.
 - **A projection carries the whole journal's validator.** One aggregate per project rather than one per projection: an append of a type a projection does not carry still invalidates it. A superfluous `200` is cheap; a missed one would leave a page rendering history that no longer exists.
-- **A `304` is never an existence oracle.** The validator statement is owner-scoped exactly like the body load, so another owner gets `404` whatever it sends, `*` included.
+- **A `304` is never an existence oracle.** The validator statement is scoped exactly like the body load, so another owner gets `404` whatever it sends, `*` included.
 
 ## Pollen Feed
 
