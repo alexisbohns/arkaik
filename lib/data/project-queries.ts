@@ -361,8 +361,26 @@ export function projectAccessQueryOptions(projectId: string) {
   return {
     queryKey: projectAccessKey(projectId),
     queryFn: async (): Promise<ProjectAccessInfo | null> => (await getProvider().getProjectAccess(projectId)) ?? null,
+    // Placeholder, NOT initialData: never written to the cache, so never
+    // persisted, and the server's answer replaces it as soon as it lands.
+    placeholderData: (): ProjectAccessInfo | undefined => accessFromListing(getQueryClient(), projectId),
     ...pollingFor(projectId),
   };
+}
+
+/**
+ * What the cached projects listing already says about `projectId`'s access, so
+ * an owner arriving from the projects page sees their edit controls at once
+ * instead of after the access round-trip. Undefined — and so still failing
+ * closed in `deriveProjectAccess` — when there is no listing, the project is
+ * not in it, or its row carries no `access`.
+ */
+export function accessFromListing(client: QueryClient, projectId: string): ProjectAccessInfo | undefined {
+  const row = client.getQueryData<ProjectSummary[]>(projectsKey())?.find((s) => s.project.id === projectId);
+  if (!row?.access) return undefined;
+  return row.access === "viewer" && row.sharedBy !== undefined
+    ? { access: "viewer", sharedBy: row.sharedBy }
+    : { access: row.access };
 }
 
 /**

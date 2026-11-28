@@ -194,6 +194,48 @@ async function main() {
     check("an empty id is the owner (no hosted project to protect)", read("", undefined, true).access === "owner");
   }
 
+  // --- the listing as placeholder: no owner flash, still fail-closed -----------------------
+  {
+    const { projectAccessKey, projectAccessQueryOptions, projectsKey, deriveProjectAccess, accessFromListing } = queries;
+    const { createQueryClient, setQueryClientForTests } = loadedHandles.queryClient;
+    const { QueryObserver } = require("@tanstack/query-core");
+    const row = (id, extra) => ({ project: { id, title: id }, nodeCount: 0, edgeCount: 0, hosted: true, ...extra });
+
+    const client = createQueryClient();
+    setQueryClientForTests(client);
+    check("no listing: no placeholder", accessFromListing(client, "prj_own") === undefined);
+    client.setQueryData(projectsKey(), [
+      row("prj_own", { access: "owner" }),
+      row("prj_shared", { access: "viewer", sharedBy: "Alice" }),
+      row("prj_old"),
+    ]);
+    const ownPh = accessFromListing(client, "prj_own");
+    check("the listing's owner row is an owner placeholder", ownPh?.access === "owner" && !("sharedBy" in ownPh), JSON.stringify(ownPh));
+    const sharedPh = accessFromListing(client, "prj_shared");
+    check("the listing's viewer row keeps sharedBy", sharedPh?.access === "viewer" && sharedPh.sharedBy === "Alice", JSON.stringify(sharedPh));
+    check("a row with no access gives no placeholder", accessFromListing(client, "prj_old") === undefined);
+    check("a project missing from the listing gives no placeholder", accessFromListing(client, "prj_absent") === undefined);
+
+    // The server never answers here: what the observer shows before it does is the placeholder.
+    loadedHandles.setProvider({ getProjectAccess: () => new Promise(() => {}) });
+    const observe = (id) => {
+      const observer = new QueryObserver(client, { ...projectAccessQueryOptions(id), refetchInterval: false });
+      const result = observer.getOptimisticResult(observer.options);
+      return { result, derived: deriveProjectAccess(id, result.data, result.isPending) };
+    };
+    const own = observe("prj_own");
+    check(
+      "an owner arriving from the listing sees owner at once (no viewer flash)",
+      own.result.isPlaceholderData === true && own.derived.access === "owner",
+      JSON.stringify(own.derived),
+    );
+    const absent = observe("prj_absent");
+    check("a project not in the listing still fails closed while in flight", absent.derived.access === "viewer" && absent.derived.loading === true, JSON.stringify(absent.derived));
+    check("the placeholder is never written to the cache (so never persisted)", client.getQueryData(projectAccessKey("prj_own")) === undefined);
+    client.clear();
+    setQueryClientForTests(null);
+  }
+
 
   // --- the reader's refusal ---------------------------------------------------------------------
   {

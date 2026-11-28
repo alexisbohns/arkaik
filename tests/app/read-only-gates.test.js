@@ -46,6 +46,10 @@ const WRITE_NAMES = new Set([
   // Publik
   "PublishDialog",
   "setPublishOpen",
+  // lib/utils/export: whole-bundle replace, archive, and import
+  "saveRawBundle",
+  "archiveProject",
+  "importProjectFromFile",
 ]);
 
 /**
@@ -64,6 +68,11 @@ const ALLOWLIST = {
   "components/maps/ScreensMap.tsx": "writes reach only the panel props, which ProjectPanels drops for a reader",
   // Only reachable from the settings page, which passes `readOnly` for a non-owner.
   "components/settings/ProductManagerPanel.tsx": "settings page passes readOnly for a non-owner",
+  // An import never writes the project being read: it creates a NEW project in
+  // the user's own account or browser, which a reader may do from anything they can read.
+  "components/layout/ProjectSwitcher.tsx": "importProjectFromFile copies the open project into a NEW project of the user's own",
+  "components/publik/ImportSnapshotButton.tsx": "importProjectFromFile creates a NEW project of the user's own from a public snapshot",
+  "components/sync/RestoreDialog.tsx": "importProjectFromFile restores a backup as a NEW local project, never in place",
 };
 
 let failures = 0;

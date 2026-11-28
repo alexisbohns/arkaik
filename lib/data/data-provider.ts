@@ -4,6 +4,13 @@ import type { Node, Edge, Project, ProjectBundle, JournalEvent } from "./types";
 import type { ProjectAnatomy } from "./project-anatomy";
 
 /**
+ * What the signed-in user may do to a hosted project: `owner` writes it,
+ * `viewer` reads a project another user shared read-only. `sharedBy` is the
+ * inviter's name and rides only on a viewer's answer.
+ */
+export type ProjectAccessInfo = { access: "owner" | "viewer"; sharedBy?: string };
+
+/**
  * What a project listing needs, without loading every project's whole graph.
  *
  * `listProjects()` used to return full `ProjectBundle`s, which meant the
@@ -12,13 +19,6 @@ import type { ProjectAnatomy } from "./project-anatomy";
  * untenable against a server — so the listing now carries counts instead of
  * contents.
  */
-/**
- * What the signed-in user may do to a hosted project: `owner` writes it,
- * `viewer` reads a project another user shared read-only. `sharedBy` is the
- * inviter's name and rides only on a viewer's answer.
- */
-export type ProjectAccessInfo = { access: "owner" | "viewer"; sharedBy?: string };
-
 export interface ProjectSummary {
   project: Project;
   nodeCount: number;
