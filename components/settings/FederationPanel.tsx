@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { ProjectBundle, ProjectMetadata } from "@/lib/data/types";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 
 /**
  * Federation settings (slice 3): the plant slug that opts this project's
@@ -30,6 +31,8 @@ export function FederationPanel({ project, updateProject }: FederationPanelProps
   const stored = project?.project.metadata?.pollen?.plant ?? "";
   const [slug, setSlug] = useState(stored);
   const [saving, setSaving] = useState(false);
+  // A reader of a shared project sees the anchor, and nothing to save it with.
+  const canEdit = useCanEdit();
 
   // Adopt the stored value once the bundle loads (or after an outside change);
   // a half-typed edit is never clobbered because the sync only fires when the
@@ -43,7 +46,7 @@ export function FederationPanel({ project, updateProject }: FederationPanelProps
   const dirty = trimmed !== stored;
 
   async function handleSave() {
-    if (saving || !valid || !dirty) return;
+    if (!canEdit || saving || !valid || !dirty) return;
     setSaving(true);
     try {
       const metadata: ProjectMetadata = { ...(project?.project.metadata ?? {}) };
@@ -68,16 +71,18 @@ export function FederationPanel({ project, updateProject }: FederationPanelProps
           placeholder="pbbls"
           aria-label="Plant slug"
           aria-invalid={!valid}
-          disabled={!project || saving}
+          disabled={!project || saving || !canEdit}
           className="sm:max-w-60"
         />
-        <Button
-          className="shrink-0 cursor-pointer"
-          disabled={!project || saving || !valid || !dirty}
-          onClick={() => void handleSave()}
-        >
-          {saving ? "Saving…" : "Save"}
-        </Button>
+        {canEdit && (
+          <Button
+            className="shrink-0 cursor-pointer"
+            disabled={!project || saving || !valid || !dirty}
+            onClick={() => void handleSave()}
+          >
+            {saving ? "Saving…" : "Save"}
+          </Button>
+        )}
       </div>
       {!valid && (
         <p className="text-sm text-destructive">

@@ -28,6 +28,7 @@ import { useNodes } from "@/lib/hooks/useNodes";
 import { useEffectiveProduct, useProductList } from "@/lib/hooks/useProductScope";
 import { useDisplayPreferences } from "@/lib/hooks/useDisplayPreferences";
 import { useProject } from "@/lib/hooks/useProject";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import { computeDeliveryItems, groupItemsByStatus, type DeliveryItem } from "@/lib/utils/delivery";
 import { generateNodeId } from "@/lib/utils/id";
 import type { ProductGraph } from "@/lib/utils/product-scope";
@@ -86,6 +87,8 @@ export default function ProjectDeliveryPage() {
   };
 
   const { openNode } = useProjectPanels();
+  // A reader of a shared project reads the board; creating is the owner's.
+  const canEdit = useCanEdit();
 
   const { nodes: dataNodes, loading: nodesLoading, error: nodesError, reload: reloadNodes, updateNode, addNode, applyMutations } = useNodes(id);
 
@@ -215,11 +218,7 @@ export default function ProjectDeliveryPage() {
     <>
       <PageShell
         title="Delivery"
-        action={{
-          label: "New node",
-          icon: PlusIcon,
-          onClick: () => setNewNodeOpen(true),
-        }}
+        action={canEdit ? { label: "New node", icon: PlusIcon, onClick: () => setNewNodeOpen(true) } : undefined}
         allNodes={dataNodes}
         allEdges={dataEdges}
         scope={scope}
@@ -281,10 +280,12 @@ export default function ProjectDeliveryPage() {
                   : "No delivery items match. Pick a species, try another product, or create a node."
               }
               action={
-                <Button size="sm" className="cursor-pointer" onClick={() => setNewNodeOpen(true)}>
-                  <PlusIcon className="size-4" />
-                  Create node
-                </Button>
+                canEdit ? (
+                  <Button size="sm" className="cursor-pointer" onClick={() => setNewNodeOpen(true)}>
+                    <PlusIcon className="size-4" />
+                    Create node
+                  </Button>
+                ) : undefined
               }
             />
           ) : (

@@ -35,7 +35,8 @@ export function DecisionsHero({
   log: DecisionLogModel;
   statusFilter: DecisionStatusFilter;
   onStatusFilterChange: (status: DecisionStatusFilter) => void;
-  onNew: () => void;
+  /** Absent for a reader of a shared project: no button to make one. */
+  onNew?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -65,10 +66,12 @@ export function DecisionsHero({
               {log.latest?.dateLabel && <> · latest {log.latest.dateLabel}</>}
             </p>
           </div>
-          <button type="button" className="dc-btn" data-tone="filled" onClick={onNew}>
-            <PlusIcon aria-hidden="true" />
-            New decision
-          </button>
+          {onNew && (
+            <button type="button" className="dc-btn" data-tone="filled" onClick={onNew}>
+              <PlusIcon aria-hidden="true" />
+              New decision
+            </button>
+          )}
         </div>
         <div role="group" aria-label="Show decisions by status" className="dc-keys">
           <button

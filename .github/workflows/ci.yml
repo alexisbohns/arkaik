@@ -350,6 +350,9 @@ jobs:
       - name: Platform screenshot write-control gate tests
         run: npm run test:platform-variants-gates
 
+      - name: Read-only gate tests (a reader of a shared project gets no edit controls)
+        run: npm run test:read-only-gates
+
       - name: Command palette ranking tests
         run: npm run test:command-palette
 

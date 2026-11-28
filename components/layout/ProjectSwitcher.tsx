@@ -94,8 +94,12 @@ interface ProjectSwitcherProps {
   currentProjectFailed?: boolean;
   currentView: ProjectView;
   currentQueryString?: string;
-  onOpenPublish: () => void;
+  /** Absent for a reader of a shared project: Publish is not offered at all. */
+  onOpenPublish?: () => void;
   onOpenRaw: () => void;
+  /** A reader of a shared project: a quiet marker beside the project's name. */
+  readOnly?: boolean;
+  sharedBy?: string;
 }
 
 export function ProjectSwitcher({
@@ -106,6 +110,8 @@ export function ProjectSwitcher({
   currentQueryString,
   onOpenPublish,
   onOpenRaw,
+  readOnly = false,
+  sharedBy,
 }: ProjectSwitcherProps) {
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebar();
@@ -181,8 +187,19 @@ export function ProjectSwitcher({
                 <FolderOpenIcon className="size-4" />
               </div>
               <div className="grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden">
-                <span className="truncate font-semibold">
-                  {currentProjectTitle ?? (currentProjectFailed ? "Unavailable project" : "Loading project...")}
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-semibold">
+                    {currentProjectTitle ?? (currentProjectFailed ? "Unavailable project" : "Loading project...")}
+                  </span>
+                  {readOnly && (
+                    <span
+                      data-read-only-marker=""
+                      title={sharedBy ? `Shared with you by ${sharedBy}. You can browse and export it, but not change it.` : "Shared with you. You can browse and export it, but not change it."}
+                      className="shrink-0 rounded-full border border-sidebar-border px-1.5 py-px text-[10px] font-medium leading-4 text-sidebar-foreground/70"
+                    >
+                      Read-only
+                    </span>
+                  )}
                 </span>
                 <span className="truncate text-xs text-sidebar-foreground/70">Switch project</span>
               </div>
@@ -247,10 +264,12 @@ export function ProjectSwitcher({
                 <DropdownMenuSeparator />
               </>
             )}
-            <DropdownMenuItem className="cursor-pointer gap-2" onClick={onOpenPublish}>
-              <Share2Icon className="size-4" />
-              <span>Publish</span>
-            </DropdownMenuItem>
+            {onOpenPublish && (
+              <DropdownMenuItem className="cursor-pointer gap-2" onClick={onOpenPublish}>
+                <Share2Icon className="size-4" />
+                <span>Publish</span>
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               className="cursor-pointer gap-2"
               onClick={() => void exportBundle()}

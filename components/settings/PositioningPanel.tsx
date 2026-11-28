@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Textarea } from "@/components/ui/textarea";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import { useWeighing } from "@/lib/hooks/useWeighing";
 
 /**
@@ -83,6 +84,8 @@ function toCriterion(id: string, row: RowState): WeighingCriterion {
 
 export function PositioningPanel({ projectId }: { projectId: string }) {
   const { section, record } = useWeighing(projectId);
+  // A reader of a shared project sees the positioning, not a form to change it.
+  const canEdit = useCanEdit();
   const resolved = useMemo(() => resolveWeighing(section), [section]);
   // A saved positioning the resolver dropped as malformed would otherwise just vanish from this form.
   const malformed = resolved.skipped.some((entry) => entry.kind === "set" && (entry.id === POSITIONING_SET_ID || entry.role === "positioning"));
@@ -144,6 +147,9 @@ export function PositioningPanel({ projectId }: { projectId: string }) {
           This is a draft. It feeds no weight until you save it as active.
         </p>
       )}
+      {/* One disabled fieldset turns every checkbox, weight and wording below
+          into a reading for someone who cannot save it. */}
+      <fieldset disabled={!canEdit} className="contents">
       {(ruler.groups ?? []).map((group) => (
         <fieldset key={group.id} data-positioning-tier={group.id} className="flex flex-col gap-3">
           <legend className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{group.title}</legend>
@@ -206,13 +212,18 @@ export function PositioningPanel({ projectId }: { projectId: string }) {
             })}
         </fieldset>
       ))}
+      </fieldset>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" disabled={saving || standingOn.length === 0} onClick={() => void save("draft")}>
-          Save as draft
-        </Button>
-        <Button type="button" disabled={saving || standingOn.length === 0} onClick={() => void save("active")}>
-          {status === "active" ? "Save" : "Save and activate"}
-        </Button>
+        {canEdit && (
+          <>
+            <Button type="button" variant="outline" disabled={saving || standingOn.length === 0} onClick={() => void save("draft")}>
+              Save as draft
+            </Button>
+            <Button type="button" disabled={saving || standingOn.length === 0} onClick={() => void save("active")}>
+              {status === "active" ? "Save" : "Save and activate"}
+            </Button>
+          </>
+        )}
         <span data-positioning-count className="text-xs text-muted-foreground">
           {standingOn.length === 0 ? "No element chosen yet." : `${standingOn.length} element${standingOn.length === 1 ? "" : "s"} stood on.`}
         </span>

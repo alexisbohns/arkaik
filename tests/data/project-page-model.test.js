@@ -41,6 +41,13 @@ try {
   check("signed out (no account) nothing can move", card(summary("l"), "lokal", false).move === null);
   const hosted = card(summary("h", { hosted: true }), "hosted");
   check("a hosted project neither moves nor syncs", hosted.move === null && hosted.syncNode === null);
+  check("your own project names no sharer", hosted.sharedBy === null && local.sharedBy === null);
+  const shared = card({ ...summary("sh", { hosted: true }), access: "viewer", sharedBy: "Alice" }, "hosted");
+  check("a shared project names who shared it", shared.sharedBy === "Alice", shared.sharedBy);
+  check("…and neither moves nor syncs", shared.move === null && shared.syncNode === null);
+  const unnamed = card({ ...summary("sh2", { hosted: true }), access: "viewer" }, "hosted");
+  check("a sharer with no name still reads as someone", unnamed.sharedBy === "another Arkaik user", unnamed.sharedBy);
+  check("an owner's access never wears a chip", card({ ...summary("o", { hosted: true }), access: "owner", sharedBy: "x" }, "hosted").sharedBy === null);
   const seed = card(summary("s", { seed: true }), "explore");
   check("the public example neither moves nor syncs", seed.move === null && seed.syncNode === null && seed.isSeed);
   check("the card links to the project", local.href === "/project/l", local.href);

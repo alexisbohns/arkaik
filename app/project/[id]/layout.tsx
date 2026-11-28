@@ -20,7 +20,7 @@ import {
 import { useNodes } from "@/lib/hooks/useNodes";
 import { useEffectiveProduct } from "@/lib/hooks/useProductScope";
 import { useProject } from "@/lib/hooks/useProject";
-import { ProjectAccessProvider } from "@/lib/hooks/useProjectAccess";
+import { ProjectAccessProvider, useCanEdit } from "@/lib/hooks/useProjectAccess";
 import { useProjectId } from "@/lib/hooks/useProjectId";
 import { useProjectExport } from "@/lib/hooks/useProjectExport";
 import {
@@ -28,10 +28,22 @@ import {
   buildProjectCommands,
   summarizePaletteNodes,
   type CommandActionId,
+  type PaletteCommand,
 } from "@/lib/utils/command-palette";
 import { nodeInScope } from "@/lib/utils/product-scope";
 import { GUARDED_HOTKEY, useShortcut } from "@/lib/hooks/useShortcut";
 import { isEditableElement } from "@/lib/utils/keyboard";
+
+/**
+ * What ⌘K offers a reader of a shared project: everything that goes somewhere,
+ * nothing that changes the project — no page create action, no Publish.
+ */
+function commandsFor(commands: PaletteCommand[], canEdit: boolean): PaletteCommand[] {
+  if (canEdit) return commands;
+  return commands.filter(
+    (command) => command.group !== "create" && !(command.target.kind === "action" && command.target.action === "publish"),
+  );
+}
 
 // The panel stack lives here, not in a page: a page segment remounts whenever
 // its dynamic params change, which would reset the stack on every click.
@@ -68,6 +80,10 @@ function ProjectChrome({ children }: { children: React.ReactNode }) {
   const scope = useEffectiveProduct(id, project);
   const { openRaw, openNode } = useProjectPanels();
   const { exportBundle } = useProjectExport(id);
+  // A reader of a shared project gets no way to change it from the chrome:
+  // no Publish (a snapshot is the owner's to hand out), no page create action
+  // in ⌘K. Export stays — it only reads.
+  const canEdit = useCanEdit();
   const { theme, setTheme } = useTheme();
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Owned here rather than in the sidebar: the palette reaches Publish too, and
@@ -184,7 +200,7 @@ function ProjectChrome({ children }: { children: React.ReactNode }) {
   const handleCommandAction = useCallback(
     (action: CommandActionId) => {
       if (action === "publish") {
-        setPublishOpen(true);
+        if (canEdit) setPublishOpen(true);
         return;
       }
       if (action === "show-shortcuts") {
@@ -193,7 +209,7 @@ function ProjectChrome({ children }: { children: React.ReactNode }) {
       }
       setTheme(theme === "dark" ? "light" : "dark");
     },
-    [setTheme, theme],
+    [canEdit, setTheme, theme],
   );
 
   return (
@@ -252,17 +268,19 @@ function ProjectChrome({ children }: { children: React.ReactNode }) {
             // declaration order, and "New node" is the reason most people opened it.
             // Node rows last: they are search-only, so the idle list is unchanged,
             // and on a tie the page outranks a node through authored order too.
-            commands={[...pageCommands, ...commands, ...nodeCommands]}
+            commands={commandsFor([...pageCommands, ...commands, ...nodeCommands], canEdit)}
             onAction={handleCommandAction}
             onNode={(nodeId) => goToNode(nodeId, nodeHandler, nodePanelHost)}
           />
           <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} inProject />
-          <PublishDialog
-            open={publishOpen}
-            onOpenChange={setPublishOpen}
-            projectId={id}
-            projectTitle={project?.project.title ?? "Untitled project"}
-          />
+          {canEdit && (
+            <PublishDialog
+              open={publishOpen}
+              onOpenChange={setPublishOpen}
+              projectId={id}
+              projectTitle={project?.project.title ?? "Untitled project"}
+            />
+          )}
         </SidebarProvider>
       )}
     </PageCommandsProvider>

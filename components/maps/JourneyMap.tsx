@@ -16,6 +16,7 @@ import { JourneyCanvas } from "@/components/graph/JourneyCanvas";
 import type { CanvasFocus } from "@/components/graph/Canvas";
 import { MapCanvasControls } from "@/components/maps/MapCanvasControls";
 import { MapDisplayPopover } from "@/components/maps/MapDisplayPopover";
+import { withReaderDisplay } from "@/components/maps/reader-display";
 import { EdgeTypeDialog } from "@/components/graph/EdgeTypeDialog";
 import { DeleteConfirmDialog } from "@/components/graph/DeleteConfirmDialog";
 import { PageError } from "@/components/layout/PageError";
@@ -29,6 +30,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { useNodes } from "@/lib/hooks/useNodes";
 import { useEdges } from "@/lib/hooks/useEdges";
 import { useProject } from "@/lib/hooks/useProject";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import { useEffectiveProduct, useProductList } from "@/lib/hooks/useProductScope";
 import { useAcceptanceIntake } from "@/lib/hooks/useAcceptanceIntake";
 import { useNodeRelations } from "@/lib/hooks/useNodeRelations";
@@ -75,6 +77,10 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
   const id = projectId;
 
   const { openNode, topPanelNodeId } = useProjectPanels();
+  // A reader of a shared project browses the journey: no create, connect,
+  // delete or insert, and display changes stay in this tab (see below).
+  const canEdit = useCanEdit();
+  const [readerDisplay, setReaderDisplay] = useState<MapDisplayOptions>({});
 
   // `null` until the first toggle: before that, the first top-level flow is
   // open so a fresh project opens on a real map instead of a bare root.
@@ -123,8 +129,8 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
   // what the override record is keyed by — the anonymous mount is the Journey.
   const mapId = definition?.id ?? "journey";
   const display = useMemo(
-    () => resolveMapDisplay({ id: mapId, display: definition?.display }, projectBundle?.project),
-    [definition?.display, mapId, projectBundle?.project],
+    () => resolveMapDisplay({ id: mapId, display: definition?.display }, withReaderDisplay(projectBundle?.project, mapId, readerDisplay)),
+    [definition?.display, mapId, projectBundle?.project, readerDisplay],
   );
 
   const nodesById = useMemo(
@@ -559,6 +565,12 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
    */
   const handleDisplayChange = useCallback(
     async (patch: MapDisplayOptions) => {
+      // A reader cannot save the project's display: they still get to look
+      // through their own, for as long as the tab lives.
+      if (!canEdit) {
+        setReaderDisplay((current) => ({ ...current, ...patch }));
+        return;
+      }
       if (!projectBundle) return;
 
       const metadata = projectBundle.project.metadata ?? {};
@@ -579,7 +591,7 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
         toast.error(`Unable to save display preference: ${message}`);
       }
     },
-    [mapId, projectBundle, updateProject],
+    [canEdit, mapId, projectBundle, updateProject],
   );
 
   const handleConnect = useCallback((connection: Connection) => {
@@ -623,6 +635,7 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
   // project layout and works on every page, not only on this canvas.
   useKeyboardShortcuts({
     onDelete: () => {
+      if (!canEdit) return;
       if (deleteNodeDialogOpen || deleteEdgeDialogOpen || newNodeOpen || insertBetweenOpen || edgeDialogOpen) return;
       // The panel you can see, not the one the URL names — with a non-node
       // panel on top there is nothing on screen to delete, and this no-ops.
@@ -634,15 +647,15 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
   const journeyHandlers = useMemo(
     () => ({
       onToggleFlow: toggleFlow,
-      onAddChild: (flowId: string) => handleAddChildNode(flowId, "view"),
+      onAddChild: canEdit ? (flowId: string) => handleAddChildNode(flowId, "view") : undefined,
       onOpenDetails: (node: DataNode) => openNode({ nodeId: node.id }),
       onZoomShot: (node: DataNode) => {
         setZoomNode(node);
         setZoomPlatform(undefined);
       },
-      onInsertBetween: handleInsertBetween,
+      onInsertBetween: canEdit ? handleInsertBetween : undefined,
     }),
-    [handleAddChildNode, handleInsertBetween, openNode, toggleFlow],
+    [canEdit, handleAddChildNode, handleInsertBetween, openNode, toggleFlow],
   );
 
   // The product this journey reads through, as a reader would name it. Falls
@@ -685,11 +698,15 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
           which section this is, so a `Maps ·` prefix would only repeat it. */}
       <PageShell
         title={definition?.title ?? "Journey"}
-        action={{
-          label: "New node",
-          icon: PlusIcon,
-          onClick: () => { setNewNodePreset(null); setNewNodeOpen(true); },
-        }}
+        action={
+          canEdit
+            ? {
+                label: "New node",
+                icon: PlusIcon,
+                onClick: () => { setNewNodePreset(null); setNewNodeOpen(true); },
+              }
+            : undefined
+        }
         surfaceCard
         allNodes={dataNodes}
         allEdges={dataEdges}
@@ -745,8 +762,8 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
             focus={focus}
             minimapColor={display.minimap_color}
             onNodeClick={handleNodeClick}
-            onConnect={handleConnect}
-            onEdgeClick={handleEdgeClick}
+            onConnect={canEdit ? handleConnect : undefined}
+            onEdgeClick={canEdit ? handleEdgeClick : undefined}
             toggled={toggled}
           />
         )}

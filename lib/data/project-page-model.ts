@@ -28,6 +28,12 @@ export interface CardModel {
   /** The built-in public project (Explore). */
   isSeed: boolean;
   hosted: boolean;
+  /**
+   * Who shared this project with the user, read-only — null for their own. A
+   * shared card wears a "Shared by … · read-only" chip; it is hosted, so it
+   * neither moves nor syncs, and nothing on the card changes the project.
+   */
+  sharedBy: string | null;
   nodeCount: number;
   edgeCount: number;
   createdAt: string;
@@ -107,6 +113,7 @@ export function buildCardModel(
     section,
     isSeed,
     hosted: summary.hosted,
+    sharedBy: summary.access === "viewer" ? summary.sharedBy ?? "another Arkaik user" : null,
     nodeCount: summary.nodeCount,
     edgeCount: summary.edgeCount,
     createdAt: summary.project.created_at,

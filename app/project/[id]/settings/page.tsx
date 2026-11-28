@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { isHostedProjectId } from "@/lib/data/remote-provider";
 import { isSeedProjectId } from "@/lib/data/seed-project-id";
 import { useProject } from "@/lib/hooks/useProject";
-import { useProjectAccess } from "@/lib/hooks/useProjectAccess";
+import { useCanEdit } from "@/lib/hooks/useProjectAccess";
 import { useProjectId } from "@/lib/hooks/useProjectId";
 import { archiveProject } from "@/lib/utils/export";
 
@@ -58,8 +58,7 @@ export default function ProjectSettingsPage() {
    * appear once the server has answered rather than a reader seeing them flash.
    * Local and seed projects are always the owner's.
    */
-  const { access } = useProjectAccess();
-  const isOwner = access === "owner";
+  const isOwner = useCanEdit();
 
   async function handleDelete() {
     if (deleting) return;

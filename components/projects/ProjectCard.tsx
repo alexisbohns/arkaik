@@ -84,6 +84,11 @@ export function ProjectCard({ card }: ProjectCardProps) {
           <span className="pj-pr-letter">{id.monogram}</span>
         </span>
         {card.isSeed ? <span className="pj-pr-public">Public</span> : null}
+        {card.sharedBy !== null ? (
+          <span className="pj-pr-public" data-pj-shared="">
+            Shared by {card.sharedBy} · read-only
+          </span>
+        ) : null}
         <h3 className="pj-title pj-pr-title">
           <CardLink card={card} />
         </h3>
