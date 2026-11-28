@@ -105,3 +105,16 @@ export async function userBelongsToOwner(userId: number, ownerId: string): Promi
   );
   return rows.length > 0;
 }
+
+/**
+ * The user's GitHub account id (Auth.js `accounts."providerAccountId"`, GitHub's
+ * numeric id as text), or null when they have no linked GitHub account. This is
+ * the key project shares are matched on (db/migrations/014_project_shares.sql).
+ */
+export async function githubAccountIdFor(userId: number): Promise<string | null> {
+  const { rows } = await query<{ providerAccountId: string }>(
+    `select "providerAccountId" from accounts where "userId" = $1 and provider = 'github' limit 1`,
+    [userId],
+  );
+  return rows[0]?.providerAccountId ?? null;
+}

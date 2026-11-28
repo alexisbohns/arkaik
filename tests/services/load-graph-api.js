@@ -168,6 +168,7 @@ function loadGraphApi() {
     shares: req("shares.js"),
     tokens: req("tokens.js"),
     owners: req("owners.js"),
+    auth: req("auth.js"),
     setSession: authStub.__setSession,
     LIST_PROJECTS: req("projects-route.js").GET,
     CREATE_PROJECT: req("projects-route.js").POST,

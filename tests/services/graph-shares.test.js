@@ -210,6 +210,46 @@ async function main() {
       roleRefused = err.code === "23514";
     }
     check("only the viewer role is accepted (check violation 23514)", roleRefused, `code=${roleCode}`);
+
+    // --- the caller learns its GitHub account id ----------------------------
+    const gh = await seedUser(client, "ghcaller");
+    await client.query(
+      `insert into accounts ("userId", type, provider, "providerAccountId")
+       values ($1, 'oauth', 'github', '9000001')`,
+      [gh],
+    );
+    setSession(sessionFor(gh));
+    const sessionCaller = await api.auth.getCaller(new Request(ORIGIN));
+    check(
+      "a session caller carries its GitHub account id",
+      sessionCaller?.via === "session" && sessionCaller.githubAccountId === "9000001",
+      JSON.stringify(sessionCaller),
+    );
+
+    const ghOwner = (await owners.resolveOwnerIds(gh))[0];
+    const minted = await api.tokens.mintToken({
+      ownerId: ghOwner,
+      userId: gh,
+      name: "gh-token",
+      scopes: ["graph:read"],
+    });
+    const tokenCaller = await api.auth.getCaller(
+      new Request(ORIGIN, { headers: { authorization: `Bearer ${minted.plaintext}` } }),
+    );
+    check(
+      "a token caller has githubAccountId null",
+      tokenCaller?.via === "token" && tokenCaller.githubAccountId === null,
+      JSON.stringify(tokenCaller),
+    );
+
+    const noGh = await seedUser(client, "nogh");
+    setSession(sessionFor(noGh));
+    const noGhCaller = await api.auth.getCaller(new Request(ORIGIN));
+    check(
+      "a session user with no GitHub account has githubAccountId null",
+      noGhCaller?.githubAccountId === null,
+      JSON.stringify(noGhCaller),
+    );
   } finally {
     await cleanup(client);
     await client.end();
