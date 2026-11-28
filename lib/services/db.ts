@@ -265,7 +265,7 @@ export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>)
  * one from silently reusing a value. The numbers are arbitrary (ASCII of a
  * four-letter tag) and only have to be distinct and stable.
  *
- * Why these three sites use an advisory lock at all rather than `select … for
+ * Why these sites use an advisory lock at all rather than `select … for
  * update`: each guards a count-then-write where the thing being counted may not
  * exist yet (a user's first backup, an owner's first project, an IP's first
  * request in the window). `for update` locks the rows a query RETURNS, which
@@ -280,6 +280,8 @@ export const ADVISORY_LOCK = {
   graphOwner: 0x47525048,
   /** One (action, ip_hash) throttle bucket (lib/services/publik.ts → checkRateLimit). */
   publikRateLimit: 0x50424c4b,
+  /** One project's share invites (lib/services/graph/shares.ts → addShare). */
+  graphShares: 0x53484152,
 } as const;
 
 /**

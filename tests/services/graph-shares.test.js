@@ -161,6 +161,25 @@ async function main() {
     });
     check("re-inviting an existing account at the cap is still idempotent", atCapAgain.ok === true && atCapAgain.created === false, JSON.stringify(atCapAgain));
 
+    // --- concurrency: racing invites cannot overshoot the cap ---------------
+    // Free exactly one slot (25 -> 24), then race several distinct invites at
+    // it: exactly one may land.
+    await shares.removeShare(projectId, "1025");
+    check("a slot was freed (24 shares)", (await shares.listShares(projectId)).length === 24);
+    const race = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        shares.addShare({ projectId, providerAccountId: String(3000 + i), login: `racer${i}`, invitedBy: owner }),
+      ),
+    );
+    const landed = race.filter((r) => r.ok && r.created).length;
+    const refused = race.filter((r) => !r.ok && r.reason === "share_limit").length;
+    check("exactly one of 8 racing invites lands on the last slot", landed === 1 && refused === 7, `landed=${landed} refused=${refused}`);
+    check("the cap holds at 25 after the race", (await shares.listShares(projectId)).length === 25);
+    // Put the count back to what the sections below expect (25 -> remove the racer).
+    const racer = race.find((r) => r.ok && r.created);
+    await shares.removeShare(projectId, racer.share.providerAccountId);
+    await shares.addShare({ projectId, providerAccountId: "1025", login: "user25", invitedBy: owner });
+
     // --- order --------------------------------------------------------------
     const listed = await shares.listShares(projectId);
     check("listShares is ordered by created_at", listed[0].providerAccountId === "1001", listed[0].providerAccountId);
@@ -179,16 +198,18 @@ async function main() {
     const other = await api.CREATE_PROJECT(jsonReq(`${ORIGIN}/api/graph/projects`, "POST", bundle()));
     const otherId = (await other.json()).id;
     let roleRefused = false;
+    let roleCode = null;
     try {
       await client.query(
         `insert into project_shares (project_id, provider_account_id, login, role, invited_by)
          values ($1, '9', 'x', 'editor', $2)`,
         [otherId, owner],
       );
-    } catch {
-      roleRefused = true;
+    } catch (err) {
+      roleCode = err.code;
+      roleRefused = err.code === "23514";
     }
-    check("only the viewer role is accepted", roleRefused);
+    check("only the viewer role is accepted (check violation 23514)", roleRefused, `code=${roleCode}`);
   } finally {
     await cleanup(client);
     await client.end();
