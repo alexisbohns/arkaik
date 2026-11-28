@@ -181,6 +181,12 @@ for (const [file, reason] of Object.entries(ALLOWLIST)) {
     "the delivery empty state only says 'create a node' to an editor",
   );
 
+  const screens = fs.readFileSync(path.join(ROOT, "components", "maps", "ScreensMap.tsx"), "utf8");
+  assert(
+    /\{canEdit \? <>, and you can add one from a view&apos;s panel\.<\/> : "\."\}/.test(screens) && !/anyone can add one/.test(screens),
+    "the screens wall only tells an editor they can add a screenshot",
+  );
+
   const positioning = parse(path.join(ROOT, "components", "settings", "PositioningPanel.tsx"));
   let saveFn = null;
   (function find(node) {

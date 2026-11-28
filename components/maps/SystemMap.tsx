@@ -15,7 +15,7 @@ import { SystemCanvas } from "@/components/graph/SystemCanvas";
 import type { CanvasFocus } from "@/components/graph/Canvas";
 import { MapCanvasControls } from "@/components/maps/MapCanvasControls";
 import { MapDisplayPopover } from "@/components/maps/MapDisplayPopover";
-import { withReaderDisplay } from "@/components/maps/reader-display";
+import { useReaderDisplay, withReaderDisplay } from "@/components/maps/reader-display";
 import { EdgeTypeDialog } from "@/components/graph/EdgeTypeDialog";
 import { DeleteConfirmDialog } from "@/components/graph/DeleteConfirmDialog";
 import { PageError } from "@/components/layout/PageError";
@@ -67,7 +67,6 @@ export function SystemMap({ projectId, definition }: SystemMapProps) {
   // A reader browses: no create or connect, and display changes stay in this
   // tab — JourneyMap's twin.
   const canEdit = useCanEdit();
-  const [readerDisplay, setReaderDisplay] = useState<MapDisplayOptions>({});
 
   const { nodes: dataNodes, loading: nodesLoading, error: nodesError, reload: reloadNodes, updateNode, addNode, applyMutations } = useNodes(projectId);
 
@@ -87,6 +86,7 @@ export function SystemMap({ projectId, definition }: SystemMapProps) {
     syncEdges,
   });
   const { project: projectBundle, error: projectError, reload: reloadProject, updateProject } = useProject(projectId);
+  const [readerDisplay, setReaderDisplay] = useReaderDisplay(projectId, definition.id);
   // The shell's scope (§ Decision 2), passed down to the canvas cards and to
   // every panel this map opens — never read from a global by the cards
   // themselves. It is also the map's *default* product: `mapProductId` lets
@@ -135,7 +135,7 @@ export function SystemMap({ projectId, definition }: SystemMapProps) {
   const handleDisplayChange = useCallback(
     async (patch: MapDisplayOptions) => {
       if (!canEdit) {
-        setReaderDisplay((current) => ({ ...current, ...patch }));
+        setReaderDisplay(patch);
         return;
       }
       if (!projectBundle) return;
@@ -158,7 +158,7 @@ export function SystemMap({ projectId, definition }: SystemMapProps) {
         toast.error(`Unable to save display preference: ${message}`);
       }
     },
-    [canEdit, definition.id, projectBundle, updateProject],
+    [canEdit, definition.id, projectBundle, setReaderDisplay, updateProject],
   );
 
   // Re-frame the viewport when a layout the user asked for lands: armed at
