@@ -1,4 +1,5 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
+import { refuseReaderWrite } from "@/lib/services/graph/write-guard";
 import { servicesConfigured, servicesUnavailable } from "@/lib/services/db";
 import { journalEtag, parseJournalTypes } from "@/lib/services/graph/etag";
 import { graphReadRoute } from "@/lib/services/graph/read-route";
@@ -70,6 +71,9 @@ export async function POST(
   }
 
   const { projectId } = await params;
+
+  const readOnly = await refuseReaderWrite(caller, projectId);
+  if (readOnly) return readOnly;
 
   const raw = await req.text();
   if (Buffer.byteLength(raw, "utf8") > MAX_BACKLOG_BODY_BYTES) {

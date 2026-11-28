@@ -73,6 +73,10 @@ function loadGraphApi() {
     ["@/lib/services/graph/access", "./access.js"],
     ["@/lib/services/graph/store", "./store.js"],
     ["@/lib/services/graph/shares", "./shares.js"],
+    ["@/lib/services/graph/write-guard", "./write-guard.js"],
+    ["@/lib/services/graph/repos", "./repos.js"],
+    ["@/lib/services/github/paths", "./github-paths.js"],
+    ["@/lib/services/github/users", "./github-users.js"],
     ["@/lib/services/graph/read-route", "./read-route.js"],
     ["@/lib/services/graph/journal-page-query", "./journal-page-query.js"],
     ["@/lib/pollen/map", "./pollen-map.js"],
@@ -119,6 +123,16 @@ function loadGraphApi() {
   // Project sharing (db/migrations/014_project_shares.sql): the share store.
   // Imports only db + limits, both real above.
   write("shares.js", transpile(src("lib", "services", "graph", "shares.ts"), "shares.ts", COMMON));
+  // The write routes' read-only gate (project sharing): reads store.ts's
+  // projectAccess, so it loads after it.
+  write("write-guard.js", transpile(src("lib", "services", "graph", "write-guard.ts"), "write-guard.ts", COMMON));
+  // The repo-links store and the pure path rule it imports — reached by the
+  // repos route, which carries the read-only guard like every write route.
+  write("repos.js", transpile(src("lib", "services", "graph", "repos.ts"), "repos.ts", COMMON));
+  write("github-paths.js", transpile(src("lib", "services", "github", "paths.ts"), "paths.ts", COMMON));
+  // The GitHub username lookup the share-management route resolves invitees
+  // with: pure but for one injectable fetch, so the tests stub globalThis.fetch.
+  write("github-users.js", transpile(src("lib", "services", "github", "users.ts"), "users.ts", COMMON));
   write("read-route.js", transpile(src("lib", "services", "graph", "read-route.ts"), "read-route.ts", COMMON));
   // The paged journal's query parser (#429) — pure, over @arkaik/schema.
   write(
@@ -154,6 +168,9 @@ function loadGraphApi() {
     "quality-events-route.js": src("app", "api", "graph", "projects", "[projectId]", "quality", "events", "route.ts"),
     "live-route.js": src("app", "api", "graph", "projects", "[projectId]", "live", "route.ts"),
     "screenshots-route.js": src("app", "api", "graph", "projects", "[projectId]", "screenshots", "route.ts"),
+    "repos-route.js": src("app", "api", "graph", "projects", "[projectId]", "repos", "route.ts"),
+    "shares-route.js": src("app", "api", "graph", "projects", "[projectId]", "shares", "route.ts"),
+    "access-route.js": src("app", "api", "graph", "projects", "[projectId]", "access", "route.ts"),
     "weighing-events-route.js": src("app", "api", "graph", "projects", "[projectId]", "weighing", "events", "route.ts"),
   };
   for (const [out, from] of Object.entries(routes)) {
@@ -170,6 +187,7 @@ function loadGraphApi() {
   return {
     store: req("store.js"),
     shares: req("shares.js"),
+    users: req("github-users.js"),
     tokens: req("tokens.js"),
     owners: req("owners.js"),
     auth: req("auth.js"),
@@ -193,6 +211,13 @@ function loadGraphApi() {
     LIVE: req("live-route.js").POST,
     SCREENSHOTS: req("screenshots-route.js").POST,
     WEIGHING_EVENTS: req("weighing-events-route.js").POST,
+    GET_REPOS: req("repos-route.js").GET,
+    LINK_REPO: req("repos-route.js").POST,
+    UNLINK_REPO: req("repos-route.js").DELETE,
+    GET_SHARES: req("shares-route.js").GET,
+    POST_SHARE: req("shares-route.js").POST,
+    DELETE_SHARE: req("shares-route.js").DELETE,
+    GET_ACCESS: req("access-route.js").GET,
   };
 }
 

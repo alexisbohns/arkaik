@@ -1,4 +1,5 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
+import { refuseReaderWrite } from "@/lib/services/graph/write-guard";
 import { MAX_BUNDLE_BYTES, servicesConfigured, servicesUnavailable } from "@/lib/services/db";
 import { ownerOnly } from "@/lib/services/graph/access";
 import { QUALITY_FOLD_TYPES, appendJournalEvents, getProject, qualityEventsOfTypes } from "@/lib/services/graph/store";
@@ -83,6 +84,9 @@ export async function POST(
   }
 
   const { projectId } = await params;
+
+  const readOnly = await refuseReaderWrite(caller, projectId);
+  if (readOnly) return readOnly;
 
   // Read as text first so the size check runs BEFORE `JSON.parse` ever
   // touches the payload, against the same shared cap as every other

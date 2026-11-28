@@ -250,6 +250,48 @@ gets a new server-owned id (`prj_…`). Nothing is lost if you change your mind.
 
 Hosted projects carry an **In your account** badge.
 
+## Share a project (read-only)
+
+An owner can show a hosted project to someone else without handing over the
+keys. A shared project is **read-only**: the person you share it with can browse
+the map, the journal and the changelog, and cannot change anything.
+
+While signed in, share by GitHub username — `octocat`, `@octocat` and `OCTOCAT`
+are all the same person, and sharing twice changes nothing:
+
+```bash
+POST   /api/graph/projects/{id}/shares          {"login": "octocat"}
+GET    /api/graph/projects/{id}/shares          # who it is shared with
+DELETE /api/graph/projects/{id}/shares?account=<GitHub account id>
+```
+
+Revoking takes effect on the reader's next request. These calls need your
+signed-in browser session, not a token.
+
+- **By GitHub account.** The person signs in to arkaik with GitHub, and the
+  project appears in their list, marked as shared by you. You can invite someone
+  who has never signed in; it is waiting for them on their first login. A
+  rename on GitHub changes nothing.
+- **Read-only, all the way down.** A reader who tries to write anything is told
+  the project is shared with them read-only (`403 read_only`). They cannot share
+  it onward, link repositories, or see who else it is shared with.
+- **Up to 25 people** per project.
+- **Session only.** Sharing is a decision a person makes in the app. An API
+  token, whatever its scopes, cannot add or remove a share — and a token never
+  reads a project that is merely shared with its owner.
+- **A stranger sees nothing.** A project you have not shared answers `404`.
+
+The invite looks the username up on GitHub's API, authenticated with your own
+GitHub sign-in, so it gets GitHub's per-user limit rather than the 60 requests
+an hour per IP it allows unauthenticated. The optional `GITHUB_TOKEN` (a token
+with no scopes is enough — it only reads public data) is only a fallback, for an
+owner whose sign-in token is missing; see `.env.example`. Only a person can be
+invited — an organization's login answers as an unknown user. If GitHub is rate-limiting or
+slow, the app says GitHub could not be reached, and retrying in a moment works.
+
+The endpoints behind this are in
+[services.md](spec/services.md#tenancy-owned-or-shared-read-only).
+
 ## 3. Point an agent at it
 
 In the repository where you write code:

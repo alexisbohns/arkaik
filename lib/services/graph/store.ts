@@ -204,7 +204,7 @@ export function validateInboundBundle(
 }
 
 // ---------------------------------------------------------------------------
-// Reads (every statement owner-scoped)
+// Reads (every statement scoped to owned-or-shared)
 // ---------------------------------------------------------------------------
 
 /**
@@ -218,6 +218,19 @@ const LISTED_SCOPE = `(
               where s.project_id = p.id and s.provider = 'github'
                 and s.provider_account_id = $2::text)
 )`;
+
+/**
+ * Who invited the reader: the inviting user's CURRENT `users.name`, or a fixed
+ * fallback when they have none. Never an email, never `owners.name` (frozen at
+ * creation, may be an email). One expression, shared by the listing and the
+ * access route, so the two can never name the inviter differently. It reads the
+ * project as `p` and the reader's GitHub account id as `$2`.
+ */
+const SHARED_BY_SQL = `(select coalesce(nullif(inviter.name, ''), 'another Arkaik user')
+               from project_shares s
+               join users inviter on inviter.id = s.invited_by
+              where s.project_id = p.id and s.provider = 'github'
+                and s.provider_account_id = $2::text)`;
 
 export async function listProjects(access: ReadAccess): Promise<GraphProjectSummary[]> {
   // Counts come from the snapshot rather than a stored column: derived at read
@@ -241,11 +254,7 @@ export async function listProjects(access: ReadAccess): Promise<GraphProjectSumm
             coalesce(jsonb_array_length(p.snapshot->'nodes'), 0) as node_count,
             coalesce(jsonb_array_length(p.snapshot->'edges'), 0) as edge_count,
             case when p.owner_id = any($1::text[]) then 'owner' else 'viewer' end as access,
-            (select coalesce(nullif(inviter.name, ''), 'another Arkaik user')
-               from project_shares s
-               join users inviter on inviter.id = s.invited_by
-              where s.project_id = p.id and s.provider = 'github'
-                and s.provider_account_id = $2::text) as shared_by
+            ${SHARED_BY_SQL} as shared_by
        from graph_projects p
       where ${LISTED_SCOPE} and p.archived_at is null
       order by p.updated_at desc`,
@@ -406,17 +415,18 @@ const VALIDATOR_COLUMNS = `
  * their GitHub account (`$3` — null never matches, so a token caller and a
  * session without a GitHub account read exactly what they always did). Writes
  * keep their own owner-only `owner_id = any(...)` and never use this.
- * Deliberately NO `archived_at`
- * filter: an archived project is still readable (and exportable) by its
- * owner; only the writes refuse it. A conditional read must answer 304 or
- * 200 for exactly the projects an unconditional one answers 200 for, or an
- * archived project would silently start 404ing on revalidation.
+ * NO `archived_at` filter on the owner branch: an archived project is still
+ * readable (and exportable) by its owner; only the writes refuse it. The
+ * share branch DOES require `archived_at is null` — archiving is the owner's
+ * delete, so a reader loses the project with it. A conditional read must
+ * answer 304 or 200 for exactly the projects an unconditional one answers 200
+ * for, which holds because both use this one clause.
  */
 const READ_SCOPE = `p.id = $1 and (
   p.owner_id = any($2::text[])
-  or exists (select 1 from project_shares s
+  or (p.archived_at is null and exists (select 1 from project_shares s
               where s.project_id = p.id and s.provider = 'github'
-                and s.provider_account_id = $3::text)
+                and s.provider_account_id = $3::text))
 )`;
 
 /** The three positional parameters `READ_SCOPE` binds, in order. */
@@ -428,7 +438,8 @@ const readScopeParams = (projectId: string, access: ReadAccess) =>
  * when it is only shared with them, null when they cannot read it at all (or
  * it does not exist — the same answer, so this is no existence probe).
  *
- * ONE statement, with the same scope and no archived filter as `READ_SCOPE`:
+ * ONE statement, with exactly `READ_SCOPE` (an archived project answers
+ * "owner" to its owner and null to a reader):
  * the write routes' read-only guard asks it to tell a reader (403) from a
  * stranger (404), and it must agree with what a read would have answered.
  */
@@ -444,6 +455,21 @@ export async function projectAccess(
   );
   if (rows.length === 0) return null;
   return rows[0].is_owner ? "owner" : "viewer";
+}
+
+/**
+ * The name a reader sees for whoever shared `projectId` with them — the same
+ * rule `listProjects` applies. Null when no share addresses that GitHub account
+ * (an owner, a stranger, a token). Only meaningful after `projectAccess`
+ * answered "viewer".
+ */
+export async function projectSharedBy(projectId: string, githubAccountId: string | null): Promise<string | null> {
+  if (githubAccountId === null) return null;
+  const { rows } = await query<{ shared_by: string | null }>(
+    `select ${SHARED_BY_SQL} as shared_by from graph_projects p where p.id = $1`,
+    [projectId, githubAccountId],
+  );
+  return rows[0]?.shared_by ?? null;
 }
 
 function toValidators(row: ValidatorColumns): ProjectValidators {
@@ -755,7 +781,7 @@ export async function loadPollenSource(
 /**
  * A project's journal events of exactly the given types, and nothing else.
  *
- * Owner-scoped with the same `READ_SCOPE` clause every read uses, as a
+ * Scoped to owned-or-shared with the same `READ_SCOPE` clause every read uses, as a
  * one-row existence check rather than a snapshot load: every caller of
  * `qualityFoldEvents` below has already loaded the snapshot through
  * `getProject`, and loading it a second time here purely to authorize was the

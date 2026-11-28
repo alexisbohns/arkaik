@@ -23,7 +23,7 @@ export const dynamic = "force-dynamic";
 export const GET = graphReadRoute(
   "journal page",
   "page",
-  (projectId, ownerIds, query: JournalPageQuery) => getJournalPage(projectId, ownerIds, query),
+  (projectId, access, query: JournalPageQuery) => getJournalPage(projectId, access, query),
   journalPageEtag,
   (req) => {
     const parsed = parseJournalPageQuery(new URL(req.url).searchParams);
