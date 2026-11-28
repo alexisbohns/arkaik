@@ -127,6 +127,65 @@ for (const [file, reason] of Object.entries(ALLOWLIST)) {
   assert(typeof reason === "string" && reason.trim().length > 0, `allowlist entry ${file} gives a reason`);
 }
 
+// ScreensMap's allowlist entry rests on ONE chokepoint: ProjectPanels drops the
+// edit props a page hands it. Reading `useCanEdit` is not enough — the value
+// must actually condition them, or the entry excuses a surface that can write.
+{
+  const panelsFile = path.join(ROOT, "components", "panels", "ProjectPanels.tsx");
+  const panels = parse(panelsFile);
+  const source = fs.readFileSync(panelsFile, "utf8");
+  /** `const <name> = <expr>` declarations, by name. */
+  const consts = new Map();
+  (function collect(node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      consts.set(node.name.text, node.initializer);
+    }
+    ts.forEachChild(node, collect);
+  })(panels);
+
+  const canEditInit = consts.get("canEdit");
+  assert(
+    canEditInit !== undefined && canEditInit.getText(panels) === "useCanEdit()",
+    "ProjectPanels derives `canEdit` from useCanEdit()",
+    canEditInit && canEditInit.getText(panels),
+  );
+  for (const name of ["onUpdate", "intake", "onDelete", "onCreateNode", "relations"]) {
+    const init = consts.get(name);
+    const ok =
+      init !== undefined &&
+      ts.isConditionalExpression(init) &&
+      init.condition.getText(panels).trim() === "canEdit" &&
+      init.whenFalse.getText(panels).trim() === "undefined";
+    assert(ok, `ProjectPanels drops ${name} for a reader (canEdit ? … : undefined)`, init && init.getText(panels));
+  }
+  assert(!/\bonUpdate=\{pageOnUpdate\}|\bintake=\{pageIntake\}/.test(source), "ProjectPanels never forwards the page's raw onUpdate/intake");
+}
+
+// Copy and guards a reader must not meet: advice to create something, and a
+// save path that would only end in a 403.
+{
+  const deliveryFile = path.join(ROOT, "app", "project", "[id]", "delivery", "page.tsx");
+  const delivery = fs.readFileSync(deliveryFile, "utf8");
+  const withoutEditorCopy = delivery.replace(/canEdit\s*\?\s*"[^"]*or create a node\.?"\s*:\s*"[^"]*"/g, "");
+  assert(
+    !/create a node/.test(withoutEditorCopy.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "")),
+    "the delivery empty state only says 'create a node' to an editor",
+  );
+
+  const positioning = parse(path.join(ROOT, "components", "settings", "PositioningPanel.tsx"));
+  let saveFn = null;
+  (function find(node) {
+    if (ts.isFunctionDeclaration(node) && node.name && node.name.text === "save") saveFn = node;
+    ts.forEachChild(node, find);
+  })(positioning);
+  const firstStatement = saveFn && saveFn.body.statements[0];
+  assert(
+    firstStatement !== undefined && /^if \(!canEdit\b/.test(firstStatement.getText(positioning)),
+    "PositioningPanel.save() refuses first thing for a reader",
+    firstStatement && firstStatement.getText(positioning),
+  );
+}
+
 // ─── 2. Publish does not exist for a reader ───────────────────────────────────
 
 const sidebarFile = path.join(ROOT, "components", "layout", "ProjectSidebar.tsx");

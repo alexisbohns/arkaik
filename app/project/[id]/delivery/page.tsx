@@ -276,8 +276,12 @@ export default function ProjectDeliveryPage() {
             <EmptyState
               message={
                 scope.productId === null
-                  ? "No delivery items match. Pick a species, widen the platform filter, or create a node."
-                  : "No delivery items match. Pick a species, try another product, or create a node."
+                  ? canEdit
+                    ? "No delivery items match. Pick a species, widen the platform filter, or create a node."
+                    : "No delivery items match. Pick a species or widen the platform filter."
+                  : canEdit
+                    ? "No delivery items match. Pick a species, try another product, or create a node."
+                    : "No delivery items match. Pick a species or try another product."
               }
               action={
                 canEdit ? (

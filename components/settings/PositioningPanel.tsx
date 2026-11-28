@@ -112,7 +112,7 @@ export function PositioningPanel({ projectId }: { projectId: string }) {
   }
 
   async function save(next: "draft" | "active") {
-    if (ruler === undefined) return;
+    if (!canEdit || ruler === undefined) return;
     const set: WeighingCriteriaSet = {
       id: POSITIONING_SET_ID,
       version: "1.0.0",
@@ -139,12 +139,12 @@ export function PositioningPanel({ projectId }: { projectId: string }) {
     <div data-positioning data-positioning-status={status} className="flex flex-col gap-4">
       {malformed && (
         <p data-positioning-malformed className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
-          Your saved positioning is malformed and is ignored. Saving will replace it.
+          Your saved positioning is malformed and is ignored.{canEdit ? " Saving will replace it." : ""}
         </p>
       )}
       {status === "draft" && (
         <p data-positioning-draft className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
-          This is a draft. It feeds no weight until you save it as active.
+          {canEdit ? "This is a draft. It feeds no weight until you save it as active." : "This is a draft. It feeds no weight yet."}
         </p>
       )}
       {/* One disabled fieldset turns every checkbox, weight and wording below
