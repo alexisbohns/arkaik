@@ -35,6 +35,7 @@ import {
 } from "@arkaik/schema";
 
 import { ADVISORY_LOCK, getUserTier, query, withTransaction } from "@/lib/services/db";
+import type { ReadAccess } from "@/lib/services/graph/access";
 import { checkHostedEntityLimit, classifyIfMatch, computeBundleDelta, type BundleDelta } from "@/lib/services/graph/restore";
 import { getHostedLimitsForTier } from "@/lib/services/limits";
 import type { ProjectAnatomy } from "@/lib/data/project-anatomy";
@@ -76,9 +77,11 @@ import type { ProjectAnatomy } from "@/lib/data/project-anatomy";
  * that is safe here and nowhere else in this file.
  *
  * ── Authorization ───────────────────────────────────────────────────────────
- * Every statement filters on `owner_id = any(ownerIds)`. A project belonging to
- * someone else is indistinguishable from one that does not exist: both produce
- * `not_found`, never `forbidden`, so the API cannot be used to probe for ids.
+ * Every WRITE filters on `owner_id = any(ownerIds)`. Every READ matches "owned,
+ * or shared with the requester's GitHub account" (`READ_SCOPE`, driven by a
+ * `ReadAccess` value) — a share grants reading and nothing else. A project the
+ * requester cannot read is indistinguishable from one that does not exist: both
+ * produce `not_found`, so the API cannot be used to probe for ids.
  */
 
 export interface GraphProjectSummary {
@@ -93,6 +96,14 @@ export interface GraphProjectSummary {
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
+  /** "owner" for the requester's own projects; "viewer" for one shared with them read-only. */
+  access: "owner" | "viewer";
+  /**
+   * Who shared it — the inviting user's CURRENT `users.name`, or "another
+   * Arkaik user" when they have none. Only on viewer rows; never an email and
+   * never `owners.name` (frozen at creation, may be an email).
+   */
+  sharedBy?: string;
 }
 
 export type StoreFailure =
@@ -196,7 +207,19 @@ export function validateInboundBundle(
 // Reads (every statement owner-scoped)
 // ---------------------------------------------------------------------------
 
-export async function listProjects(ownerIds: readonly string[]): Promise<GraphProjectSummary[]> {
+/**
+ * The projects a requester can open: their own and the ones shared with their
+ * GitHub account, non-archived, newest first. The same "owned or shared" test
+ * `READ_SCOPE` applies to one project, applied to the table.
+ */
+const LISTED_SCOPE = `(
+  p.owner_id = any($1::text[])
+  or exists (select 1 from project_shares s
+              where s.project_id = p.id and s.provider = 'github'
+                and s.provider_account_id = $2::text)
+)`;
+
+export async function listProjects(access: ReadAccess): Promise<GraphProjectSummary[]> {
   // Counts come from the snapshot rather than a stored column: derived at read
   // time they cannot drift from the graph, and it needs no extra column to keep
   // in step with every write.
@@ -211,14 +234,22 @@ export async function listProjects(ownerIds: readonly string[]): Promise<GraphPr
     created_at: Date;
     updated_at: Date;
     archived_at: Date | null;
+    access: "owner" | "viewer";
+    shared_by: string | null;
   }>(
-    `select id, bundle_id, title, entity_count, version, created_at, updated_at, archived_at,
-            coalesce(jsonb_array_length(snapshot->'nodes'), 0) as node_count,
-            coalesce(jsonb_array_length(snapshot->'edges'), 0) as edge_count
-       from graph_projects
-      where owner_id = any($1::text[]) and archived_at is null
-      order by updated_at desc`,
-    [ownerIds],
+    `select p.id, p.bundle_id, p.title, p.entity_count, p.version, p.created_at, p.updated_at, p.archived_at,
+            coalesce(jsonb_array_length(p.snapshot->'nodes'), 0) as node_count,
+            coalesce(jsonb_array_length(p.snapshot->'edges'), 0) as edge_count,
+            case when p.owner_id = any($1::text[]) then 'owner' else 'viewer' end as access,
+            (select coalesce(nullif(inviter.name, ''), 'another Arkaik user')
+               from project_shares s
+               join users inviter on inviter.id = s.invited_by
+              where s.project_id = p.id and s.provider = 'github'
+                and s.provider_account_id = $2::text) as shared_by
+       from graph_projects p
+      where ${LISTED_SCOPE} and p.archived_at is null
+      order by p.updated_at desc`,
+    [access.ownerIds, access.githubAccountId],
   );
 
   return rows.map((row) => ({
@@ -232,14 +263,16 @@ export async function listProjects(ownerIds: readonly string[]): Promise<GraphPr
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     archivedAt: row.archived_at ? row.archived_at.toISOString() : null,
+    access: row.access,
+    ...(row.access === "viewer" ? { sharedBy: row.shared_by ?? "another Arkaik user" } : {}),
   }));
 }
 
 /**
  * Each listed project's anatomy (lib/data/project-anatomy.ts) — the species and
  * platforms of its snapshot's nodes, and its journal's events per "YYYY-MM"
- * month for the last 13 months — keyed by project id, owner-scoped like the
- * listing it decorates.
+ * month for the last 13 months — keyed by project id, scoped like the listing
+ * it decorates (owned or shared).
  *
  * A separate statement from `listProjects` on purpose: the GET route merges it
  * in and drops it if it fails, so a card losing its anatomy can never cost
@@ -250,7 +283,7 @@ export async function listProjects(ownerIds: readonly string[]): Promise<GraphPr
  * today. `platforms` is only expanded when it IS an array, so one malformed
  * node cannot fail the statement.
  */
-export async function listProjectAnatomy(ownerIds: readonly string[]): Promise<Map<string, ProjectAnatomy>> {
+export async function listProjectAnatomy(access: ReadAccess): Promise<Map<string, ProjectAnatomy>> {
   const { rows } = await query<{
     id: string;
     species: Record<string, number> | null;
@@ -282,8 +315,8 @@ export async function listProjectAnatomy(ownerIds: readonly string[]): Promise<M
             (select max(e.event->>'ts') from graph_events e where e.project_id = p.id) as last_at,
             (select count(*) from graph_events e where e.project_id = p.id) as event_total
        from graph_projects p
-      where p.owner_id = any($1::text[]) and p.archived_at is null`,
-    [ownerIds],
+      where ${LISTED_SCOPE} and p.archived_at is null`,
+    [access.ownerIds, access.githubAccountId],
   );
   return new Map(
     rows.map((row) => [
@@ -369,13 +402,49 @@ const VALIDATOR_COLUMNS = `
                 and e.event->>'type' in (${BUNDLE_FOLD_TYPES.map((t) => `'${t}'`).join(", ")}))::text as quality_event_count`;
 
 /**
- * The owner scope every read shares — and deliberately NO `archived_at`
+ * The read scope every read shares: owned by the requester, OR shared with
+ * their GitHub account (`$3` — null never matches, so a token caller and a
+ * session without a GitHub account read exactly what they always did). Writes
+ * keep their own owner-only `owner_id = any(...)` and never use this.
+ * Deliberately NO `archived_at`
  * filter: an archived project is still readable (and exportable) by its
  * owner; only the writes refuse it. A conditional read must answer 304 or
  * 200 for exactly the projects an unconditional one answers 200 for, or an
  * archived project would silently start 404ing on revalidation.
  */
-const READ_SCOPE = `p.id = $1 and p.owner_id = any($2::text[])`;
+const READ_SCOPE = `p.id = $1 and (
+  p.owner_id = any($2::text[])
+  or exists (select 1 from project_shares s
+              where s.project_id = p.id and s.provider = 'github'
+                and s.provider_account_id = $3::text)
+)`;
+
+/** The three positional parameters `READ_SCOPE` binds, in order. */
+const readScopeParams = (projectId: string, access: ReadAccess) =>
+  [projectId, access.ownerIds, access.githubAccountId] as const;
+
+/**
+ * How the requester relates to a project: "owner" when it is theirs, "viewer"
+ * when it is only shared with them, null when they cannot read it at all (or
+ * it does not exist — the same answer, so this is no existence probe).
+ *
+ * ONE statement, with the same scope and no archived filter as `READ_SCOPE`:
+ * the write routes' read-only guard asks it to tell a reader (403) from a
+ * stranger (404), and it must agree with what a read would have answered.
+ */
+export async function projectAccess(
+  projectId: string,
+  access: ReadAccess,
+): Promise<"owner" | "viewer" | null> {
+  const { rows } = await query<{ is_owner: boolean }>(
+    `select p.owner_id = any($2::text[]) as is_owner
+       from graph_projects p
+      where ${READ_SCOPE}`,
+    readScopeParams(projectId, access),
+  );
+  if (rows.length === 0) return null;
+  return rows[0].is_owner ? "owner" : "viewer";
+}
 
 function toValidators(row: ValidatorColumns): ProjectValidators {
   return {
@@ -391,13 +460,13 @@ function toValidators(row: ValidatorColumns): ProjectValidators {
  */
 export async function loadValidators(
   projectId: string,
-  ownerIds: readonly string[],
+  access: ReadAccess,
 ): Promise<ProjectValidators | null> {
   const { rows } = await query<ValidatorColumns>(
     `select ${VALIDATOR_COLUMNS}
        from graph_projects p
       where ${READ_SCOPE}`,
-    [projectId, ownerIds],
+    readScopeParams(projectId, access),
   );
   return rows.length === 0 ? null : toValidators(rows[0]);
 }
@@ -409,13 +478,13 @@ interface LoadedProject {
 
 async function loadProject(
   projectId: string,
-  ownerIds: readonly string[],
+  access: ReadAccess,
 ): Promise<LoadedProject | null> {
   const { rows } = await query<ValidatorColumns & { snapshot: SnapshotShape }>(
     `select p.snapshot, ${VALIDATOR_COLUMNS}
        from graph_projects p
       where ${READ_SCOPE}`,
-    [projectId, ownerIds],
+    readScopeParams(projectId, access),
   );
   if (rows.length === 0) return null;
   return { snapshot: rows[0].snapshot, validators: toValidators(rows[0]) };
@@ -430,14 +499,14 @@ async function loadProject(
  */
 async function loadSnapshotArray<T>(
   projectId: string,
-  ownerIds: readonly string[],
+  access: ReadAccess,
   field: "nodes" | "edges",
 ): Promise<{ items: T[]; validators: ProjectValidators } | null> {
   const { rows } = await query<ValidatorColumns & { items: T[] | null }>(
     `select p.snapshot->'${field}' as items, ${VALIDATOR_COLUMNS}
        from graph_projects p
       where ${READ_SCOPE}`,
-    [projectId, ownerIds],
+    readScopeParams(projectId, access),
   );
   if (rows.length === 0) return null;
   return { items: rows[0].items ?? [], validators: toValidators(rows[0]) };
@@ -445,17 +514,17 @@ async function loadSnapshotArray<T>(
 
 export async function getNodes(
   projectId: string,
-  ownerIds: readonly string[],
+  access: ReadAccess,
 ): Promise<{ nodes: Node[]; validators: ProjectValidators } | null> {
-  const loaded = await loadSnapshotArray<Node>(projectId, ownerIds, "nodes");
+  const loaded = await loadSnapshotArray<Node>(projectId, access, "nodes");
   return loaded ? { nodes: loaded.items, validators: loaded.validators } : null;
 }
 
 export async function getEdges(
   projectId: string,
-  ownerIds: readonly string[],
+  access: ReadAccess,
 ): Promise<{ edges: Edge[]; validators: ProjectValidators } | null> {
-  const loaded = await loadSnapshotArray<Edge>(projectId, ownerIds, "edges");
+  const loaded = await loadSnapshotArray<Edge>(projectId, access, "edges");
   return loaded ? { edges: loaded.items, validators: loaded.validators } : null;
 }
 
@@ -473,10 +542,10 @@ export async function getEdges(
  */
 export async function getJournal(
   projectId: string,
-  ownerIds: readonly string[],
+  access: ReadAccess,
   options: { types?: readonly string[] | null } = {},
 ): Promise<{ journal: JournalEvent[]; validators: ProjectValidators } | null> {
-  const validators = await loadValidators(projectId, ownerIds);
+  const validators = await loadValidators(projectId, access);
   if (!validators) return null;
   const types = options.types ?? null;
   // The projection is a WHERE, not a post-filter: the point is that the rows
@@ -522,9 +591,9 @@ export interface JournalStats {
  */
 export async function getJournalStats(
   projectId: string,
-  ownerIds: readonly string[],
+  access: ReadAccess,
 ): Promise<{ stats: JournalStats; validators: ProjectValidators } | null> {
-  const validators = await loadValidators(projectId, ownerIds);
+  const validators = await loadValidators(projectId, access);
   if (!validators) return null;
   const { rows } = await query<{ event: JournalEvent }>(
     `select (select coalesce(jsonb_object_agg(f.key, f.value), '{}'::jsonb)
@@ -544,7 +613,7 @@ export async function getJournalStats(
       `select n->>'id' as id, n->'platforms' as platforms
          from graph_projects p, jsonb_array_elements(p.snapshot->'nodes') n
         where ${READ_SCOPE}`,
-      [projectId, ownerIds],
+      readScopeParams(projectId, access),
     );
     nodesById = new Map(nodes.rows.map((row) => [row.id, { platforms: row.platforms ?? [] }]));
   }
@@ -576,10 +645,10 @@ const EVENT_TIME_KEY = `(case when jsonb_typeof(e.event->'ts') = 'string' then e
  */
 export async function getJournalPage(
   projectId: string,
-  ownerIds: readonly string[],
+  access: ReadAccess,
   options: { before: JournalCursor | null; limit: number; families: readonly JournalFamilyId[] | null },
 ): Promise<{ page: JournalPage; validators: ProjectValidators } | null> {
-  const validators = await loadValidators(projectId, ownerIds);
+  const validators = await loadValidators(projectId, access);
   if (!validators) return null;
   const prefixes = journalFamilyPrefixes(options.families);
   const { rows } = await query<{ event: JournalEvent }>(
@@ -617,13 +686,13 @@ export async function getJournalPage(
  */
 export async function loadPollenHead(
   projectId: string,
-  ownerIds: readonly string[],
+  access: ReadAccess,
 ): Promise<{ validators: ProjectValidators; plant: string | null } | null> {
   const { rows } = await query<ValidatorColumns & { plant: string | null }>(
     `select p.snapshot->'project'->'metadata'->'pollen'->>'plant' as plant, ${VALIDATOR_COLUMNS}
        from graph_projects p
       where ${READ_SCOPE}`,
-    [projectId, ownerIds],
+    readScopeParams(projectId, access),
   );
   if (rows.length === 0) return null;
   return { validators: toValidators(rows[0]), plant: rows[0].plant ?? null };
@@ -694,12 +763,12 @@ export async function loadPollenSource(
  */
 export async function qualityEventsOfTypes(
   projectId: string,
-  ownerIds: readonly string[],
+  access: ReadAccess,
   types: readonly string[],
 ): Promise<JournalEvent[]> {
   const owned = await query<{ owned: number }>(
     `select 1 as owned from graph_projects p where ${READ_SCOPE}`,
-    [projectId, ownerIds],
+    readScopeParams(projectId, access),
   );
   if (owned.rows.length === 0) return [];
   const { rows } = await query<{ event: JournalEvent }>(
@@ -719,8 +788,8 @@ export async function qualityEventsOfTypes(
  * is the wrong price for a handful of events — the Pebbles journal alone runs
  * to thousands of rows.
  */
-export const qualityFoldEvents = (projectId: string, ownerIds: readonly string[]): Promise<JournalEvent[]> =>
-  qualityEventsOfTypes(projectId, ownerIds, QUALITY_FOLD_TYPES);
+export const qualityFoldEvents = (projectId: string, access: ReadAccess): Promise<JournalEvent[]> =>
+  qualityEventsOfTypes(projectId, access, QUALITY_FOLD_TYPES);
 
 /**
  * The `WEIGHING_FOLD_TYPES` events, and nothing else — what the project GET
@@ -728,8 +797,8 @@ export const qualityFoldEvents = (projectId: string, ownerIds: readonly string[]
  * `@arkaik/schema`), and what `POST …/weighing/events` plans against. Same
  * one-row owner check as `qualityEventsOfTypes`, which it is.
  */
-export const weighingFoldEvents = (projectId: string, ownerIds: readonly string[]): Promise<JournalEvent[]> =>
-  qualityEventsOfTypes(projectId, ownerIds, WEIGHING_FOLD_TYPES);
+export const weighingFoldEvents = (projectId: string, access: ReadAccess): Promise<JournalEvent[]> =>
+  qualityEventsOfTypes(projectId, access, WEIGHING_FOLD_TYPES);
 
 /**
  * Append pre-stamped journal events WITHOUT touching the snapshot — the
@@ -784,9 +853,9 @@ export async function appendJournalEvents(
  */
 export async function getProject(
   projectId: string,
-  ownerIds: readonly string[],
+  access: ReadAccess,
 ): Promise<{ bundle: SnapshotShape; version: string; validators: ProjectValidators } | null> {
-  const loaded = await loadProject(projectId, ownerIds);
+  const loaded = await loadProject(projectId, access);
   return loaded
     ? { bundle: loaded.snapshot, version: loaded.validators.version, validators: loaded.validators }
     : null;
@@ -801,9 +870,9 @@ export async function getProject(
  */
 export async function exportProject(
   projectId: string,
-  ownerIds: readonly string[],
+  access: ReadAccess,
 ): Promise<{ bundle: ProjectBundle; validators: ProjectValidators } | null> {
-  const loaded = await loadProject(projectId, ownerIds);
+  const loaded = await loadProject(projectId, access);
   if (!loaded) return null;
   const { rows } = await query<{ event: JournalEvent }>(
     `select event from graph_events where project_id = $1 order by seq asc`,

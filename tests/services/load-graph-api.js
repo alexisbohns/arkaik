@@ -70,6 +70,7 @@ function loadGraphApi() {
     ["@/lib/services/graph/live", "./live.js"],
     ["@/lib/services/graph/screenshots", "./screenshots.js"],
     ["@/lib/services/graph/restore", "./restore.js"],
+    ["@/lib/services/graph/access", "./access.js"],
     ["@/lib/services/graph/store", "./store.js"],
     ["@/lib/services/graph/shares", "./shares.js"],
     ["@/lib/services/graph/read-route", "./read-route.js"],
@@ -111,6 +112,9 @@ function loadGraphApi() {
   write("live.js", transpile(src("lib", "services", "graph", "live.ts"), "live.ts", COMMON));
   write("screenshots.js", transpile(src("lib", "services", "graph", "screenshots.ts"), "screenshots.ts", COMMON));
   write("restore.js", transpile(src("lib", "services", "graph", "restore.ts"), "restore.ts", COMMON));
+  // The read-access value (ReadAccess / readAccessOf / ownerOnly): store.ts's read
+  // functions take it, and read-route.ts and the routes build it. Pure.
+  write("access.js", transpile(src("lib", "services", "graph", "access.ts"), "access.ts", COMMON));
   write("store.js", transpile(src("lib", "services", "graph", "store.ts"), "store.ts", COMMON));
   // Project sharing (db/migrations/014_project_shares.sql): the share store.
   // Imports only db + limits, both real above.

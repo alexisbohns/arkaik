@@ -250,6 +250,138 @@ async function main() {
       noGhCaller?.githubAccountId === null,
       JSON.stringify(noGhCaller),
     );
+
+    // --- reads match "owned or shared" --------------------------------------
+    const O = await seedUser(client, "reads-owner");
+    const R = await seedUser(client, "reads-reader");
+    const S = await seedUser(client, "reads-stranger");
+    for (const u of [O, R, S]) await owners.resolveOwnerIds(u);
+    await client.query(
+      `insert into accounts ("userId", type, provider, "providerAccountId")
+       values ($1, 'oauth', 'github', '9000002')`,
+      [R],
+    );
+
+    const createFor = async (userId) => {
+      setSession(sessionFor(userId));
+      const res = await api.CREATE_PROJECT(jsonReq(`${ORIGIN}/api/graph/projects`, "POST", bundle()));
+      return (await res.json()).id;
+    };
+    const P1 = await createFor(O);
+    const P2 = await createFor(O);
+    check("reads: owner has two projects", !!P1 && !!P2 && P1 !== P2);
+
+    const shareP1 = await shares.addShare({ projectId: P1, providerAccountId: "9000002", login: "reader", invitedBy: O });
+    check("reads: P1 is shared with the reader (P2 is not)", shareP1.ok === true);
+
+    const ctx = (id) => ({ params: Promise.resolve({ projectId: id }) });
+    const url = (id, tail = "") => `${ORIGIN}/api/graph/projects/${id}${tail}`;
+
+    setSession(sessionFor(R));
+    const getP1 = await api.GET_PROJECT(new Request(url(P1)), ctx(P1));
+    check("reader: GET project P1 is 200", getP1.status === 200, String(getP1.status));
+    const p1Body = await getP1.json();
+    check("reader: P1 comes back with its bundle", p1Body.bundle?.nodes?.length === 1, JSON.stringify(p1Body).slice(0, 120));
+    const etagP1 = getP1.headers.get("etag");
+
+    for (const [name, fn, tail] of [
+      ["nodes", api.GET_NODES, "/nodes"],
+      ["edges", api.GET_EDGES, "/edges"],
+      ["journal", api.GET_JOURNAL, "/journal"],
+      ["journal page", api.GET_JOURNAL_PAGE, "/journal/page"],
+      ["journal stats", api.GET_JOURNAL_STATS, "/journal/stats"],
+      ["export", api.EXPORT, "/export"],
+    ]) {
+      const res = await fn(new Request(url(P1, tail)), ctx(P1));
+      check(`reader: GET ${name} on P1 is 200`, res.status === 200, String(res.status));
+      const sibling = await fn(new Request(url(P2, tail)), ctx(P2));
+      check(`reader: GET ${name} on sibling P2 is 404`, sibling.status === 404, String(sibling.status));
+    }
+
+    const getP2 = await api.GET_PROJECT(new Request(url(P2)), ctx(P2));
+    check("reader: GET project P2 (not shared) is 404 — a share never exposes a sibling", getP2.status === 404, String(getP2.status));
+    const cond = await api.GET_PROJECT(
+      new Request(url(P1), { headers: { "if-none-match": etagP1 } }),
+      ctx(P1),
+    );
+    check("reader: conditional GET P1 with its ETag is 304", cond.status === 304, String(cond.status));
+    const condSibling = await api.GET_PROJECT(
+      new Request(url(P2), { headers: { "if-none-match": etagP1 } }),
+      ctx(P2),
+    );
+    check("reader: conditional GET on P2 is 404, not 304", condSibling.status === 404, String(condSibling.status));
+
+    const readerList = await (await api.LIST_PROJECTS(new Request(`${ORIGIN}/api/graph/projects`))).json();
+    const readerP1 = readerList.projects.find((p) => p.id === P1);
+    check(
+      "reader: the listing carries P1 as a viewer row, sharedBy the inviter",
+      readerP1?.access === "viewer" && readerP1.sharedBy === "sharetest reads-owner",
+      JSON.stringify(readerP1),
+    );
+    check("reader: the listing does not carry P2", !readerList.projects.some((p) => p.id === P2));
+
+    setSession(sessionFor(O));
+    const ownerList = await (await api.LIST_PROJECTS(new Request(`${ORIGIN}/api/graph/projects`))).json();
+    const ownerRows = ownerList.projects.filter((p) => p.id === P1 || p.id === P2);
+    check(
+      "owner: the listing shows P1 and P2 as owner rows with no sharedBy",
+      ownerRows.length === 2 && ownerRows.every((p) => p.access === "owner" && !("sharedBy" in p)),
+      JSON.stringify(ownerRows),
+    );
+
+    setSession(sessionFor(S));
+    const strangerGet = await api.GET_PROJECT(new Request(url(P1)), ctx(P1));
+    check("stranger: GET project P1 is 404", strangerGet.status === 404, String(strangerGet.status));
+
+    // A token minted by the reader never carries the share.
+    const readerOwner = (await owners.resolveOwnerIds(R))[0];
+    const readerToken = await api.tokens.mintToken({
+      ownerId: readerOwner,
+      userId: R,
+      name: "reader-token",
+      scopes: ["graph:read"],
+    });
+    setSession(null);
+    const tokenGet = await api.GET_PROJECT(
+      new Request(url(P1), { headers: { authorization: `Bearer ${readerToken.plaintext}` } }),
+      ctx(P1),
+    );
+    check("token minted by the reader: GET project P1 is 404", tokenGet.status === 404, String(tokenGet.status));
+
+    // Invite before sign-in: the share exists before any account does.
+    const preShare = await shares.addShare({ projectId: P2, providerAccountId: "9000003", login: "latecomer", invitedBy: O });
+    check("invite-before-sign-in: the share was stored with no account yet", preShare.ok === true);
+    const U = await seedUser(client, "reads-latecomer");
+    await owners.resolveOwnerIds(U);
+    await client.query(
+      `insert into accounts ("userId", type, provider, "providerAccountId")
+       values ($1, 'oauth', 'github', '9000003')`,
+      [U],
+    );
+    setSession(sessionFor(U));
+    const lateGet = await api.GET_PROJECT(new Request(url(P2)), ctx(P2));
+    check("invite-before-sign-in: the invitee reads P2 on first sign-in", lateGet.status === 200, String(lateGet.status));
+
+    // sharedBy never falls back to an email or an empty string.
+    await client.query(`update users set name = '' where id = $1`, [O]);
+    setSession(sessionFor(R));
+    const anonList = await (await api.LIST_PROJECTS(new Request(`${ORIGIN}/api/graph/projects`))).json();
+    check(
+      "reader: an inviter with no name reads as 'another Arkaik user'",
+      anonList.projects.find((p) => p.id === P1)?.sharedBy === "another Arkaik user",
+      JSON.stringify(anonList.projects.find((p) => p.id === P1)),
+    );
+
+    // Revoke: the next read is a 404.
+    await shares.removeShare(P1, "9000002");
+    const revoked = await api.GET_PROJECT(new Request(url(P1)), ctx(P1));
+    check("reader: after revoke, GET project P1 is 404", revoked.status === 404, String(revoked.status));
+    const revokedCond = await api.GET_PROJECT(
+      new Request(url(P1), { headers: { "if-none-match": etagP1 } }),
+      ctx(P1),
+    );
+    check("reader: after revoke, a conditional GET is 404, not 304", revokedCond.status === 404, String(revokedCond.status));
+
   } finally {
     await cleanup(client);
     await client.end();

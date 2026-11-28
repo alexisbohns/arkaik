@@ -2,6 +2,7 @@ import { getCaller, hasScope } from "@/lib/services/auth";
 import { servicesConfigured, servicesUnavailable } from "@/lib/services/db";
 import { journalEtag, parseJournalTypes } from "@/lib/services/graph/etag";
 import { graphReadRoute } from "@/lib/services/graph/read-route";
+import { ownerOnly } from "@/lib/services/graph/access";
 import { appendJournalEvents, getJournal, getProject } from "@/lib/services/graph/store";
 import { parseBacklogEventInputs, planBacklogEvents, type Node } from "@arkaik/schema";
 
@@ -88,7 +89,7 @@ export async function POST(
   }
 
   try {
-    const found = await getProject(projectId, caller.ownerIds);
+    const found = await getProject(projectId, ownerOnly(caller.ownerIds));
     if (!found) return Response.json({ error: "not_found" }, { status: 404 });
 
     const actor = caller.via === "token" ? "arkaik-agent" : "arkaik-app";

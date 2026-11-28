@@ -61,6 +61,7 @@ function loadGithubApi() {
     ["@/lib/services/owners", "./owners.js"],
     ["@/lib/services/tokens", "./tokens.js"],
     ["@/lib/services/auth", "./auth.js"],
+    ["@/lib/services/graph/access", "./graph-access.js"],
     ["@/lib/services/graph/store", "./graph-store.js"],
     // store.ts grew this import when hosted restore landed. It is the exact
     // case the note below describes: a module this loader already transpiles
@@ -97,6 +98,8 @@ function loadGithubApi() {
   write("owners.js", transpile(src("lib", "services", "owners.ts"), "owners.ts", COMMON));
   write("tokens.js", transpile(src("lib", "services", "tokens.ts"), "tokens.ts", COMMON));
   write("auth.js", transpile(src("lib", "services", "auth.ts"), "auth.ts", COMMON));
+  // pull-request.ts reads projects through `ownerOnly(...)` — a new `@/…` import.
+  write("graph-access.js", transpile(src("lib", "services", "graph", "access.ts"), "access.ts", COMMON));
   write("graph-store.js", transpile(src("lib", "services", "graph", "store.ts"), "store.ts", COMMON));
   write("graph-restore.js", transpile(src("lib", "services", "graph", "restore.ts"), "restore.ts", COMMON));
   write("graph-repos.js", transpile(src("lib", "services", "graph", "repos.ts"), "repos.ts", COMMON));

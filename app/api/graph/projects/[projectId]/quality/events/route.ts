@@ -1,5 +1,6 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
 import { MAX_BUNDLE_BYTES, servicesConfigured, servicesUnavailable } from "@/lib/services/db";
+import { ownerOnly } from "@/lib/services/graph/access";
 import { QUALITY_FOLD_TYPES, appendJournalEvents, getProject, qualityEventsOfTypes } from "@/lib/services/graph/store";
 import {
   callerMaySendQualityEvents,
@@ -123,7 +124,7 @@ export async function POST(
   }
 
   try {
-    const found = await getProject(projectId, caller.ownerIds);
+    const found = await getProject(projectId, ownerOnly(caller.ownerIds));
     if (!found) return Response.json({ error: "not_found" }, { status: 404 });
 
     // The audit trail records what acted, not just who: an agent's writes are
@@ -141,7 +142,7 @@ export async function POST(
     // `priorEvents` too, alongside `QUALITY_FOLD_TYPES` — `foldQualityEvents`
     // does not fold `quality.audit.completed` into `section.assessments` at
     // all, so without it here the scope would always read as "no baseline".
-    const priorEvents = await qualityEventsOfTypes(projectId, caller.ownerIds, [
+    const priorEvents = await qualityEventsOfTypes(projectId, ownerOnly(caller.ownerIds), [
       ...QUALITY_FOLD_TYPES,
       "quality.audit.completed",
     ]);

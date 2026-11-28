@@ -617,7 +617,7 @@ async function main() {
     // qualityEventCount exactly as a finding decision does — this is the
     // check Task 8 (issue #473) adds to pin `QUALITY_FOLD_TYPES` growing to
     // include it in both the SQL `in (...)` list and the read path.
-    const beforeScoredValidators = await store.loadValidators(projectId, [ownerA]);
+    const beforeScoredValidators = await store.loadValidators(projectId, { ownerIds: [ownerA], githubAccountId: null });
     const scored = {
       id: "01etagscored000000000000001",
       ts: "2026-09-10T12:10:00Z",
@@ -631,7 +631,7 @@ async function main() {
     };
     const appendScored = await store.appendJournalEvents(projectId, [ownerA], [scored], "graphtest");
     check("a quality.assessment.scored append succeeds", appendScored.ok === true, JSON.stringify(appendScored));
-    const afterScoredValidators = await store.loadValidators(projectId, [ownerA]);
+    const afterScoredValidators = await store.loadValidators(projectId, { ownerIds: [ownerA], githubAccountId: null });
     check(
       "qualityEventCount rises by one for a quality.assessment.scored append",
       BigInt(afterScoredValidators.qualityEventCount) === BigInt(beforeScoredValidators.qualityEventCount) + BigInt(1),
@@ -657,7 +657,7 @@ async function main() {
     // (foldWeighingEvents), so it moves the bundle GET's validator through the
     // same `quality_event_count` column — BUNDLE_FOLD_TYPES is the one list both
     // the fold and the count read, and this pins it growing to include them.
-    const beforeWeighingValidators = await store.loadValidators(projectId, [ownerA]);
+    const beforeWeighingValidators = await store.loadValidators(projectId, { ownerIds: [ownerA], githubAccountId: null });
     const weighingEvent = {
       id: "01etagweighing0000000000001",
       ts: "2026-11-15T12:10:00Z",
@@ -672,7 +672,7 @@ async function main() {
     };
     const appendWeighing = await store.appendJournalEvents(projectId, [ownerA], [weighingEvent], "graphtest");
     check("a weighing.assessment.recorded append succeeds", appendWeighing.ok === true, JSON.stringify(appendWeighing));
-    const afterWeighingValidators = await store.loadValidators(projectId, [ownerA]);
+    const afterWeighingValidators = await store.loadValidators(projectId, { ownerIds: [ownerA], githubAccountId: null });
     check(
       "qualityEventCount rises by one for a weighing.assessment.recorded append",
       BigInt(afterWeighingValidators.qualityEventCount) === BigInt(beforeWeighingValidators.qualityEventCount) + BigInt(1),
@@ -681,7 +681,7 @@ async function main() {
     // All-or-nothing at the storage layer: the owner check and every insert share one transaction, so a
     // failure part-way through a batch (here a duplicate id) leaves NOTHING of the batch behind.
     {
-      const before = await store.loadValidators(projectId, [ownerA]);
+      const before = await store.loadValidators(projectId, { ownerIds: [ownerA], githubAccountId: null });
       let failed = false;
       try {
         await store.appendJournalEvents(
@@ -693,7 +693,7 @@ async function main() {
       } catch {
         failed = true;
       }
-      const after = await store.loadValidators(projectId, [ownerA]);
+      const after = await store.loadValidators(projectId, { ownerIds: [ownerA], githubAccountId: null });
       check("an append whose last event collides with an existing id fails", failed);
       check(
         "…and none of the earlier events in the batch were written (one transaction)",
@@ -1719,13 +1719,13 @@ async function main() {
       check("the human's level and the agent's sit side by side", kinds.join() === "agent:3,human:-1", kinds.join());
     }
     {
-      const stored = await store.getProject(weighProjectId, [ownerW]);
+      const stored = await store.getProject(weighProjectId, { ownerIds: [ownerW], githubAccountId: null });
       check("the stored snapshot never grew a weighing section", stored.bundle.weighing === undefined);
     }
 
     // 4. The gate: all or nothing, each refusal naming its entry.
     {
-      const before = await store.loadValidators(weighProjectId, [ownerW]);
+      const before = await store.loadValidators(weighProjectId, { ownerIds: [ownerW], githubAccountId: null });
       const res = await weighPost([weighAssess({ level: 2 }), weighAssess({ criterion: "teleports" }), weighAssess({ subject: "V-w" })], weighToken.plaintext);
       const body = await res.json();
       check(
@@ -1733,7 +1733,7 @@ async function main() {
         res.status === 422 && body.error === "refused" && body.refusals?.map((r) => r.index).join() === "1,2" && /unknown_criterion/.test(body.message),
         `${res.status} ${JSON.stringify(body)}`,
       );
-      const after = await store.loadValidators(weighProjectId, [ownerW]);
+      const after = await store.loadValidators(weighProjectId, { ownerIds: [ownerW], githubAccountId: null });
       check("…and nothing was written", after.qualityEventCount === before.qualityEventCount, `${before.qualityEventCount} -> ${after.qualityEventCount}`);
     }
     {
@@ -1805,11 +1805,11 @@ async function main() {
       check("a body that claims the envelope is a 400", res.status === 400 && /stamped by the server/.test(body.message), `${res.status} ${JSON.stringify(body)}`);
     }
     {
-      const before = await store.loadValidators(jProjectId, [ownerJ]);
+      const before = await store.loadValidators(jProjectId, { ownerIds: [ownerJ], githubAccountId: null });
       const res = await jPost([signal(), signal({ node_id: "V-gone" })], jWrite.plaintext);
       const body = await res.json();
       check("a dangling node_id refuses the whole batch with 422, naming the index", res.status === 422 && body.error === "refused" && body.refusals?.[0].index === 1 && body.refusals[0].reason === "unknown_node", `${res.status} ${JSON.stringify(body)}`);
-      const after = await store.loadValidators(jProjectId, [ownerJ]);
+      const after = await store.loadValidators(jProjectId, { ownerIds: [ownerJ], githubAccountId: null });
       check("…and nothing was written", after.version === before.version && JSON.stringify(after) === JSON.stringify(before), `${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
     }
     let filedId;
@@ -1831,7 +1831,7 @@ async function main() {
       check("the journal GET serves the filed signal under the id the POST returned", found?.type === "request.filed" && found.verbatim === "it just spins", JSON.stringify(body.journal?.slice(-2)));
     }
     {
-      const stored = await store.getProject(jProjectId, [ownerJ]);
+      const stored = await store.getProject(jProjectId, { ownerIds: [ownerJ], githubAccountId: null });
       check("the snapshot is untouched — no node was written", stored.bundle.nodes.length === 1, String(stored.bundle.nodes.length));
     }
     setSession(sessionFor(userJ));
@@ -2016,7 +2016,7 @@ async function main() {
             const existing = found.bundle.nodes.find((n) => n.id === "AC-r")?.metadata;
             const concurrent = await realApplyMutation({
               projectId: args[0],
-              ownerIds: args[1],
+              ownerIds: args[1].ownerIds,
               ops: [{ op: "update_node", node_id: "AC-r", patch: { metadata: { ...existing, note: "concurrent" } } }],
               actor: "graphtest",
               tier: "klub",

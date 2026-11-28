@@ -1,6 +1,7 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
 import { MAX_BUNDLE_BYTES, servicesConfigured, servicesUnavailable } from "@/lib/services/db";
 import { parseScreenshotEntries, planScreenshots } from "@/lib/services/graph/screenshots";
+import { ownerOnly } from "@/lib/services/graph/access";
 import { applyMutation, getProject, type StoreFailure } from "@/lib/services/graph/store";
 
 export const runtime = "nodejs";
@@ -61,7 +62,7 @@ export async function POST(
 
   try {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      const found = await getProject(projectId, caller.ownerIds);
+      const found = await getProject(projectId, ownerOnly(caller.ownerIds));
       if (!found) return Response.json({ error: "not_found" }, { status: 404 });
 
       const plan = planScreenshots(found.bundle.nodes, entries);

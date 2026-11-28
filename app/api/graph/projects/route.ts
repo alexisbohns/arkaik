@@ -1,5 +1,6 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
 import { MAX_BUNDLE_BYTES, servicesConfigured, servicesUnavailable } from "@/lib/services/db";
+import { readAccessOf } from "@/lib/services/graph/access";
 import { createProject, getUserTier, listProjectAnatomy, listProjects } from "@/lib/services/graph/store";
 
 /**
@@ -29,9 +30,9 @@ export async function GET(req: Request): Promise<Response> {
 
   try {
     const [projects, anatomy] = await Promise.all([
-      listProjects(caller.ownerIds),
+      listProjects(readAccessOf(caller)),
       // A card's anatomy is decoration: if it fails, the list still lands.
-      listProjectAnatomy(caller.ownerIds).catch((err) => {
+      listProjectAnatomy(readAccessOf(caller)).catch((err) => {
         console.error("[graph] project anatomy failed:", err instanceof Error ? err.message : "unknown error");
         return null;
       }),

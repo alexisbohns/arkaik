@@ -1,6 +1,7 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
 import { servicesConfigured, servicesUnavailable } from "@/lib/services/db";
 import { ifNoneMatchSatisfied, pollenEtag, readResponseHeaders } from "@/lib/services/graph/etag";
+import { readAccessOf } from "@/lib/services/graph/access";
 import { loadPollenHead, loadPollenSource, pollenEventExists } from "@/lib/services/graph/store";
 import { journalToPollen, POLLEN_SOURCE_TYPES } from "@/lib/pollen/map";
 
@@ -57,7 +58,7 @@ export async function GET(
     // ETag stamped on the body can only be older than the body — the safe
     // direction (one extra 200 later, never a 304 over an event the consumer
     // has not seen). `loadPollenHead` says why the plant rides along.
-    const head = await loadPollenHead(projectId, caller.ownerIds);
+    const head = await loadPollenHead(projectId, readAccessOf(caller));
     if (!head) return Response.json({ error: "not_found" }, { status: 404 });
     if (!head.plant) {
       // Feed not enabled — indistinguishable from no project.
