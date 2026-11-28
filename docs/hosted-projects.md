@@ -281,10 +281,12 @@ signed-in browser session, not a token.
   reads a project that is merely shared with its owner.
 - **A stranger sees nothing.** A project you have not shared answers `404`.
 
-The invite looks the username up on GitHub's public API, which allows 60
-requests an hour per IP unauthenticated. A deployment that shares a lot can set
-the optional `GITHUB_TOKEN` (a token with no scopes is enough — it only reads
-public data) to lift that; see `.env.example`. If GitHub is rate-limiting or
+The invite looks the username up on GitHub's API, authenticated with your own
+GitHub sign-in, so it gets GitHub's per-user limit rather than the 60 requests
+an hour per IP it allows unauthenticated. The optional `GITHUB_TOKEN` (a token
+with no scopes is enough — it only reads public data) is only a fallback, for an
+owner whose sign-in token is missing; see `.env.example`. Only a person can be
+invited — an organization's login answers as an unknown user. If GitHub is rate-limiting or
 slow, the app says GitHub could not be reached, and retrying in a moment works.
 
 The endpoints behind this are in

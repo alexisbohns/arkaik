@@ -559,15 +559,21 @@ async function main() {
 
     const realFetch = globalThis.fetch;
     const GH = {
-      sharereader: { id: 9200002, login: "ShareReader" },
-      shareowner: { id: 9200001, login: "ShareOwner" },
+      sharereader: { id: 9200002, login: "ShareReader", type: "User" },
+      shareowner: { id: 9200001, login: "ShareOwner", type: "User" },
+      someorg: { id: 9200050, login: "SomeOrg", type: "Organization" },
     };
+    // A token the stub treats as revoked: an Authorization carrying it answers 401.
+    const REVOKED = "gho_revoked";
     const fetchCalls = [];
     globalThis.fetch = async (input, init) => {
       const u = String(input);
       fetchCalls.push({ url: u, init });
       const login = decodeURIComponent(u.split("/users/")[1] ?? "").toLowerCase();
       if (login === "boom") throw new Error("network down");
+      if (init?.headers?.Authorization === `Bearer ${REVOKED}`) {
+        return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 });
+      }
       const hit = GH[login];
       if (!hit) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
       return new Response(JSON.stringify(hit), { status: 200 });
@@ -591,17 +597,62 @@ async function main() {
       check("lookupGithubUser maps 404 to not_found", lookup404.ok === false && lookup404.reason === "not_found", JSON.stringify(lookup404));
       const lookupNet = await users.lookupGithubUser("boom");
       check("lookupGithubUser maps a network error to unavailable", lookupNet.ok === false && lookupNet.reason === "unavailable", JSON.stringify(lookupNet));
-      const lookup500 = await users.lookupGithubUser("x", async () => new Response("", { status: 503 }));
+      const lookup500 = await users.lookupGithubUser("x", { fetchImpl: async () => new Response("", { status: 503 }) });
       check("lookupGithubUser maps a non-404 failure to unavailable", lookup500.ok === false && lookup500.reason === "unavailable", JSON.stringify(lookup500));
       // A hung GitHub must not hang the invite: the lookup hands fetch a timeout signal,
       // and the abort it raises lands as `unavailable` like any other failed fetch.
       let seenSignal;
-      const lookupAbort = await users.lookupGithubUser("hung", async (_url, init) => {
-        seenSignal = init.signal;
-        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      const lookupAbort = await users.lookupGithubUser("hung", {
+        fetchImpl: async (_url, init) => {
+          seenSignal = init.signal;
+          throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+        },
       });
       check("lookupGithubUser passes an AbortSignal to fetch", seenSignal instanceof AbortSignal && !seenSignal.aborted, String(seenSignal));
       check("lookupGithubUser maps a timed-out fetch to unavailable", lookupAbort.ok === false && lookupAbort.reason === "unavailable", JSON.stringify(lookupAbort));
+
+      // An organization cannot sign in to read a share: it answers as no such user.
+      const lookupOrg = await users.lookupGithubUser("SomeOrg");
+      check("lookupGithubUser maps an organization (type !== User) to not_found", lookupOrg.ok === false && lookupOrg.reason === "not_found", JSON.stringify(lookupOrg));
+
+      // Authentication: the inviting owner's own GitHub token first, then GITHUB_TOKEN, then none.
+      const TK = await seedUser(client, "token-owner");
+      await client.query(
+        `insert into accounts ("userId", type, provider, "providerAccountId", access_token)
+         values ($1, 'oauth', 'github', '9200060', 'gho_owner_token')`,
+        [TK],
+      );
+      const NT = await seedUser(client, "no-token-owner");
+      await client.query(
+        `insert into accounts ("userId", type, provider, "providerAccountId")
+         values ($1, 'oauth', 'github', '9200061')`,
+        [NT],
+      );
+      const RV = await seedUser(client, "revoked-owner");
+      await client.query(
+        `insert into accounts ("userId", type, provider, "providerAccountId", access_token)
+         values ($1, 'oauth', 'github', '9200062', $2)`,
+        [RV, REVOKED],
+      );
+      const authOf = () => fetchCalls[fetchCalls.length - 1].init.headers.Authorization;
+      process.env.GITHUB_TOKEN = "tok-fallback";
+      const withOwnerToken = await users.lookupGithubUser("ShareReader", { ownerUserId: TK });
+      check("lookupGithubUser authenticates with the owner's GitHub token when they have one (over GITHUB_TOKEN)", withOwnerToken.ok === true && authOf() === "Bearer gho_owner_token", String(authOf()));
+      await users.lookupGithubUser("ShareReader", { ownerUserId: NT });
+      check("lookupGithubUser falls back to GITHUB_TOKEN when the owner has no stored token", authOf() === "Bearer tok-fallback", String(authOf()));
+      delete process.env.GITHUB_TOKEN;
+      await users.lookupGithubUser("ShareReader", { ownerUserId: NT });
+      check("lookupGithubUser goes unauthenticated with neither token", authOf() === undefined, String(authOf()));
+      const callsBefore = fetchCalls.length;
+      const afterRevoked = await users.lookupGithubUser("ShareReader", { ownerUserId: RV });
+      const retried = fetchCalls.slice(callsBefore);
+      check(
+        "lookupGithubUser retries once unauthenticated when the owner's token answers 401",
+        afterRevoked.ok === true && retried.length === 2 &&
+          retried[0].init.headers.Authorization === `Bearer ${REVOKED}` && !("Authorization" in retried[1].init.headers),
+        `${JSON.stringify(afterRevoked)} calls=${retried.length}`,
+      );
+      check("lookupGithubUser never returns the token", !JSON.stringify(withOwnerToken).includes("gho_") && !JSON.stringify(afterRevoked).includes("gho_"));
 
       const SO = await seedUser(client, "owner");
       const SR = await seedUser(client, "reader");
@@ -640,6 +691,19 @@ async function main() {
 
       const unknown = await post("nobody");
       check("shares: an unknown login is 404 unknown_github_user", unknown.status === 404 && (await json(unknown))?.error === "unknown_github_user", String(unknown.status));
+      const org = await post("someorg");
+      check("shares: an organization's login is 404 unknown_github_user", org.status === 404 && (await json(org))?.error === "unknown_github_user", String(org.status));
+      // The route threads the inviting owner: their stored GitHub token authenticates the lookup.
+      await client.query(`update accounts set access_token = 'gho_route_owner' where "userId" = $1 and provider = 'github'`, [SO]);
+      const viaOwnerToken = await post("nobody");
+      check(
+        "shares: the invite looks the login up with the inviting owner's GitHub token",
+        viaOwnerToken.status === 404 && fetchCalls[fetchCalls.length - 1].init.headers.Authorization === "Bearer gho_route_owner",
+        String(fetchCalls[fetchCalls.length - 1].init.headers.Authorization),
+      );
+      const viaOwnerBody = JSON.stringify(await json(viaOwnerToken));
+      check("shares: the token never appears in the response", !viaOwnerBody.includes("gho_route_owner"), viaOwnerBody);
+      await client.query(`update accounts set access_token = null where "userId" = $1 and provider = 'github'`, [SO]);
       const boom = await post("boom");
       check("shares: a GitHub outage is 502 github_unavailable", boom.status === 502 && (await json(boom))?.error === "github_unavailable", String(boom.status));
       const bad = await post("bad login!");
@@ -656,7 +720,7 @@ async function main() {
       for (let i = 1; i <= 25; i++) {
         await shares.addShare({ projectId: SP2, providerAccountId: String(9300000 + i), login: `cap${i}`, invitedBy: SO });
       }
-      GH.latecomer = { id: 9200777, login: "Latecomer" };
+      GH.latecomer = { id: 9200777, login: "Latecomer", type: "User" };
       const full = await post("latecomer", SP2);
       check("shares: a 26th distinct invite is 409 share_limit", full.status === 409 && (await json(full))?.error === "share_limit", String(full.status));
 

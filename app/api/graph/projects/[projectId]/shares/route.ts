@@ -81,7 +81,7 @@ export async function POST(req: Request, { params }: Params): Promise<Response> 
       );
     }
 
-    const found = await lookupGithubUser(login);
+    const found = await lookupGithubUser(login, { ownerUserId: caller.userId });
     if (!found.ok) {
       if (found.reason === "not_found") {
         return Response.json(
