@@ -2,6 +2,7 @@ import "server-only";
 
 import { getCaller, hasScope } from "@/lib/services/auth";
 import { servicesConfigured, servicesUnavailable } from "@/lib/services/db";
+import { readAccessOf, type ReadAccess } from "@/lib/services/graph/access";
 import { ifNoneMatchSatisfied, readResponseHeaders } from "@/lib/services/graph/etag";
 import { loadValidators, type ProjectValidators } from "@/lib/services/graph/store";
 
@@ -32,7 +33,7 @@ export function graphReadRoute<K extends string, T, O = undefined>(
   key: K,
   load: (
     projectId: string,
-    ownerIds: readonly string[],
+    access: ReadAccess,
     options: O,
   ) => Promise<(Record<K, T> & { validators: ProjectValidators }) | null>,
   /**
@@ -75,13 +76,14 @@ export function graphReadRoute<K extends string, T, O = undefined>(
     }
 
     try {
-      // null means "not yours or not there" — the same 404 either way, so this
-      // cannot be used to probe for project ids. The validator statement is
-      // owner-scoped exactly like the body load, so a 304 cannot leak
-      // existence either: a non-owner gets 404 whatever it sends.
+      // null means "not readable by you or not there" — the same 404 either
+      // way, so this cannot be used to probe for project ids. The validator
+      // statement has exactly the body load's scope (owned or shared), so a
+      // 304 cannot leak existence either: someone who cannot read the project
+      // gets 404 whatever they send.
       const ifNoneMatch = req.headers.get("if-none-match");
       if (ifNoneMatch !== null) {
-        const validators = await loadValidators(projectId, caller.ownerIds);
+        const validators = await loadValidators(projectId, readAccessOf(caller));
         if (validators === null) return Response.json({ error: "not_found" }, { status: 404 });
         const etag = etagFor(validators, options);
         if (ifNoneMatchSatisfied(ifNoneMatch, etag)) {
@@ -89,7 +91,7 @@ export function graphReadRoute<K extends string, T, O = undefined>(
         }
       }
 
-      const result = await load(projectId, caller.ownerIds, options);
+      const result = await load(projectId, readAccessOf(caller), options);
       if (result === null) return Response.json({ error: "not_found" }, { status: 404 });
       return Response.json(
         { [key]: result[key] },

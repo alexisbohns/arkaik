@@ -430,7 +430,7 @@ async function main() {
           JSON.stringify(outcome),
         );
         // The point of the warning: the status did NOT move.
-        const after = await api.store.getProject(projectId, [ownerId]);
+        const after = await api.store.getProject(projectId, { ownerIds: [ownerId], githubAccountId: null });
         const node = after?.bundle.nodes.find((n) => n.id === "AC-guest-checkout");
         check("the acceptance is still readable", node !== undefined, JSON.stringify(after?.bundle?.nodes));
         check(
@@ -559,7 +559,7 @@ async function main() {
         (await link("apps/../etc", "ios")).status === 400,
       );
 
-      const before = await api.store.getProject(projectId, [ownerId]);
+      const before = await api.store.getProject(projectId, { ownerIds: [ownerId], githubAccountId: null });
       check("precondition: the project is readable before the delivery", before !== null, JSON.stringify(before));
 
       // THIS DELIVERY DOES CALL FOR THE CHANGED FILES, and used not to.
@@ -615,7 +615,7 @@ async function main() {
         JSON.stringify(mine[0]),
       );
 
-      const after = await api.store.getProject(projectId, [ownerId]);
+      const after = await api.store.getProject(projectId, { ownerIds: [ownerId], githubAccountId: null });
       check(
         "and ONE version increment, not one per link",
         Number(after?.version) === Number(before?.version) + 1,

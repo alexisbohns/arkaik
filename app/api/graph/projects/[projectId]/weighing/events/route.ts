@@ -1,5 +1,6 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
 import { servicesConfigured, servicesUnavailable } from "@/lib/services/db";
+import { ownerOnly } from "@/lib/services/graph/access";
 import { appendJournalEvents, getProject, weighingFoldEvents } from "@/lib/services/graph/store";
 import {
   foldWeighingEvents,
@@ -90,7 +91,7 @@ export async function POST(
   }
 
   try {
-    const found = await getProject(projectId, caller.ownerIds);
+    const found = await getProject(projectId, ownerOnly(caller.ownerIds));
     if (!found) return Response.json({ error: "not_found" }, { status: 404 });
 
     // What acted, not just who: an agent's writes stay distinguishable from the
@@ -100,7 +101,7 @@ export async function POST(
 
     const snapshot = found.bundle as { weighing?: WeighingSection; nodes: Node[] };
     // The section the next GET would show, so a check reads what a reader sees.
-    const section = foldWeighingEvents(snapshot.weighing, await weighingFoldEvents(projectId, caller.ownerIds));
+    const section = foldWeighingEvents(snapshot.weighing, await weighingFoldEvents(projectId, ownerOnly(caller.ownerIds)));
 
     const plan = planWeighingEvents(section, snapshot.nodes, inputs, {
       actor,

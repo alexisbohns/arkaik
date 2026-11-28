@@ -1,5 +1,6 @@
 import { getCaller, hasScope } from "@/lib/services/auth";
 import { MAX_BUNDLE_BYTES, servicesConfigured, servicesUnavailable } from "@/lib/services/db";
+import { readAccessOf } from "@/lib/services/graph/access";
 import { bundleEtag, ifNoneMatchSatisfied, readResponseHeaders } from "@/lib/services/graph/etag";
 import {
   archiveProject,
@@ -54,7 +55,7 @@ export async function GET(
     // walks through the same flow for the other four reads).
     const ifNoneMatch = req.headers.get("if-none-match");
     if (ifNoneMatch !== null) {
-      const validators = await loadValidators(projectId, caller.ownerIds);
+      const validators = await loadValidators(projectId, readAccessOf(caller));
       if (!validators) return Response.json({ error: "not_found" }, { status: 404 });
       const etag = bundleEtag(validators);
       if (ifNoneMatchSatisfied(ifNoneMatch, etag)) {
@@ -67,7 +68,7 @@ export async function GET(
     // the 200's validators come from — so the ETag can only be older than
     // the fold it stamps, which is the safe direction (an extra 200 later,
     // never a 304 over stale decisions).
-    const found = await getProject(projectId, caller.ownerIds);
+    const found = await getProject(projectId, readAccessOf(caller));
     if (!found) return Response.json({ error: "not_found" }, { status: 404 });
     // The app's read, and the only one that folds. `store.getProject` keeps
     // returning exactly what Postgres holds because its other callers — the
@@ -79,7 +80,7 @@ export async function GET(
     const storedQuality = (found.bundle as { quality?: QualitySection }).quality;
     const quality = foldQualityEvents(
       storedQuality,
-      await qualityFoldEvents(projectId, caller.ownerIds),
+      await qualityFoldEvents(projectId, readAccessOf(caller)),
     );
     // The weighing section, the same way: its assessments and its positioning
     // are journal events on a hosted project, and the read is what folds them
@@ -88,7 +89,7 @@ export async function GET(
     // is not copied; unlike the quality fold it also starts a section from
     // nothing, because weighing needs no audit restored first.
     const storedWeighing = (found.bundle as { weighing?: WeighingSection }).weighing;
-    const weighing = foldWeighingEvents(storedWeighing, await weighingFoldEvents(projectId, caller.ownerIds));
+    const weighing = foldWeighingEvents(storedWeighing, await weighingFoldEvents(projectId, readAccessOf(caller)));
     const withQuality = quality === storedQuality ? found.bundle : { ...found.bundle, quality };
     const bundle = weighing === storedWeighing ? withQuality : { ...withQuality, weighing };
     return Response.json(

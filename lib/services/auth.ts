@@ -3,7 +3,7 @@ import "server-only";
 import type { Session } from "next-auth";
 
 import { auth } from "@/auth";
-import { resolveOwnerIds } from "@/lib/services/owners";
+import { githubAccountIdFor, resolveOwnerIds } from "@/lib/services/owners";
 import {
   TOKEN_SCOPES,
   bearerToken,
@@ -71,6 +71,11 @@ export async function getSession(): Promise<Session | null> {
 export interface Caller {
   userId: number;
   ownerIds: string[];
+  /**
+   * The caller's GitHub account id — the key read-only project shares match on.
+   * Always null for token callers, so a share never applies to a token.
+   */
+  githubAccountId: string | null;
   scopes: TokenScope[];
   via: "session" | "token";
   /** Present only for token callers — the audit handle for what acted. */
@@ -103,6 +108,7 @@ export async function getCaller(req?: Request): Promise<Caller | null> {
     return {
       userId: resolved.userId,
       ownerIds: [resolved.ownerId],
+      githubAccountId: null,
       scopes: resolved.scopes,
       via: "token",
       tokenId: resolved.id,
@@ -116,9 +122,15 @@ export async function getCaller(req?: Request): Promise<Caller | null> {
   const userId = Number(session.user.id);
   if (!Number.isInteger(userId)) return null;
 
+  const [ownerIds, githubAccountId] = await Promise.all([
+    resolveOwnerIds(userId, session.user.name),
+    githubAccountIdFor(userId),
+  ]);
+
   return {
     userId,
-    ownerIds: await resolveOwnerIds(userId, session.user.name),
+    ownerIds,
+    githubAccountId,
     // An interactively signed-in human is not scope-limited; scopes exist to
     // constrain credentials that live outside the browser.
     scopes: [...TOKEN_SCOPES],

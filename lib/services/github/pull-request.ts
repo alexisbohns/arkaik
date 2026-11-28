@@ -24,6 +24,7 @@ import {
   type PullRequestRef,
 } from "@/lib/services/github/app";
 import { matchChangedPaths, normalizePathPrefix } from "@/lib/services/github/paths";
+import { ownerOnly } from "@/lib/services/graph/access";
 import { applyMutation, getProject } from "@/lib/services/graph/store";
 
 // The mention grammar moved to @arkaik/schema (packages/schema/src/mentions.ts)
@@ -2049,7 +2050,7 @@ export async function applyPullRequestEvent(
     // project's owner (there is no re-owning path), so the second read only
     // ever confirmed the first.
     const ownerIds = await ownerIdsFor(group.projectId);
-    const loaded = await getProject(group.projectId, ownerIds);
+    const loaded = await getProject(group.projectId, ownerOnly(ownerIds));
     if (!loaded) {
       outcomes.push(
         assembleOutcome({

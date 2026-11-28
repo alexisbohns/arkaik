@@ -529,6 +529,8 @@ jobs:
         run: npm run test:tokens
       - name: Hosted graph API integration tests (atomicity, validator gate, owner scoping)
         run: npm run test:graph
+      - name: Project sharing integration tests (read access, read-only writes, share management)
+        run: npm run test:graph-shares
       - name: Pollen feed integration tests (opt-in, cursor paging, 410 reset)
         run: npm run test:pollen-feed
       - name: Arkademy read route + upload integration tests (publish, 304, rollback)

@@ -87,6 +87,7 @@ function loadPrPlan() {
     ["@arkaik/schema", schemaIndex],
     ["@/lib/config/platforms", "./platforms.js"],
     ["@/lib/services/db", "./db-forbidden.js"],
+    ["@/lib/services/graph/access", "./access.js"],
     ["@/lib/services/graph/store", "./store-forbidden.js"],
     ["@/lib/services/github/app", "./app-forbidden.js"],
     ["@/lib/services/github/paths", "./paths.js"],
@@ -97,6 +98,9 @@ function loadPrPlan() {
   // The real platform list, not a stub: the grammar's valid set is derived from
   // it, and a stubbed copy would let the two drift without a test noticing.
   write("platforms.js", transpile(src("lib", "config", "platforms.ts"), "platforms.ts", REWRITES));
+  // The real read-access helper: pull-request.ts wraps its owner ids with
+  // `ownerOnly` before the (forbidden) store read. Pure.
+  write("access.js", transpile(src("lib", "services", "graph", "access.ts"), "access.ts", REWRITES));
   // The real path matcher, for the same reason and more: segment-boundary
   // matching IS what several assertions here are about.
   write("paths.js", transpile(src("lib", "services", "github", "paths.ts"), "paths.ts", REWRITES));
