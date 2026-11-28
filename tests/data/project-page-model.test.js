@@ -60,7 +60,7 @@ try {
     summary("h1", { hosted: true, nodes: 10, edges: 4, updated: "2026-03-01" }),
     summary("l1", { nodes: 5, edges: 1, updated: "2026-05-01" }),
     summary("seed", { seed: true, nodes: 200, edges: 400 }),
-    { ...summary("sh1", { hosted: true, nodes: 30, edges: 9, updated: "2026-04-01" }), access: "viewer", sharedBy: "Alice" },
+    { ...summary("sh1", { hosted: true, nodes: 30, edges: 9, updated: "2026-06-01" }), access: "viewer", sharedBy: "Alice" },
   ];
   const build = (signedIn) =>
     buildPageModel({
@@ -81,7 +81,7 @@ try {
     inPage.sections[0].items.map((c) => c.id).join(),
   );
   check("the example sits in Explore", inPage.explore.length === 1 && inPage.explore[0].section === "explore");
-  check("recent is newest first, without the example", inPage.recent.map((c) => c.id).join() === "l1,sh1,h1", inPage.recent.map((c) => c.id).join());
+  check("recent is newest first, without the example or a newer shared project", inPage.recent.map((c) => c.id).join() === "l1,h1", inPage.recent.map((c) => c.id).join());
   check("a section carries its copy", inPage.sections[0].title === "Hosted" && /account/.test(inPage.sections[0].blurb) && /shared with you/.test(inPage.sections[0].blurb));
 
   const outPage = build(false);

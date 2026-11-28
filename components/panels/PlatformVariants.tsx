@@ -161,8 +161,10 @@ export function PlatformVariants({
           data-np-status
           data-compact={compact || undefined}
           data-empty={!current || undefined}
+          data-readonly={!onStatusChange || undefined}
           style={{ "--np-status-tone": statusTone(current) } as CSSProperties}
-          className="w-auto"
+          // Read-only (a reader, or no handler): a chevron promises a menu that never opens.
+          className="w-auto data-[readonly]:cursor-default data-[readonly]:[&>svg:last-child]:hidden"
         >
           <SelectValue placeholder="No status" />
         </SelectTrigger>
