@@ -2,19 +2,22 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { BoxesIcon, CompassIcon, EyeIcon, GitBranchIcon, PlugIcon, RadioTowerIcon, TriangleAlertIcon, UsersIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { DeleteConfirmDialog } from "@/components/graph/DeleteConfirmDialog";
 import { PageError } from "@/components/layout/PageError";
 import { PageShell } from "@/components/layout/PageShell";
-import { PageSurface } from "@/components/layout/PageSurface";
 import { DisplayPreferencesPanel } from "@/components/settings/DisplayPreferencesPanel";
 import { FederationPanel } from "@/components/settings/FederationPanel";
 import { PositioningPanel } from "@/components/settings/PositioningPanel";
 import { ProductManagerPanel } from "@/components/settings/ProductManagerPanel";
 import { RepoLinksPanel } from "@/components/settings/RepoLinksPanel";
 import { SharePanel } from "@/components/settings/SharePanel";
-import { Button } from "@/components/ui/button";
+import { DangerZone } from "@/components/settings/DangerZone";
+import { SettingsFrame, UnavailableNotice } from "@/components/settings/SettingsFrame";
+import type { SettingsEntry, SettingsGroup, SettingsModel } from "@/components/settings/settings-model";
+import { useSettingsSection } from "@/components/settings/useSettingsSection";
 import { isHostedProjectId } from "@/lib/data/remote-provider";
 import { isSeedProjectId } from "@/lib/data/seed-project-id";
 import { useProject } from "@/lib/hooks/useProject";
@@ -59,6 +62,7 @@ export default function ProjectSettingsPage() {
    * Local and seed projects are always the owner's.
    */
   const isOwner = useCanEdit();
+  const section = useSettingsSection(["access", "integrations", "product", "display", "danger"]);
 
   async function handleDelete() {
     if (deleting) return;
@@ -99,143 +103,140 @@ export default function ProjectSettingsPage() {
     );
   }
 
+  const local = (what: string) =>
+    `This project lives in this browser, so there is no ${what}. Move it to your account from the projects page and it appears here.`;
+  const notice = (entry: Omit<SettingsEntry, "body">, reason: string): SettingsEntry => ({
+    ...entry,
+    unavailable: { reason },
+    body: <UnavailableNotice reason={reason} />,
+  });
+
+  const share: SettingsEntry[] =
+    hosted && isOwner
+      ? [
+          {
+            id: "share",
+            label: "Share",
+            icon: UsersIcon,
+            gist: "Who can read it",
+            description: `Give someone read-only access to ${title} by their GitHub username. It shows up in their projects the next time they open Arkaik, and you can take it back whenever you like.`,
+            body: <SharePanel projectId={id} />,
+          },
+        ]
+      : [];
+
+  const reposHead = {
+    id: "repos",
+    label: "Linked repositories",
+    icon: GitBranchIcon,
+    gist: "Merges move acceptances",
+    description: `Pull requests merged in these repositories move ${title}’s acceptances. Tell each link which platform it builds, and a merge there marks only that platform shipped.`,
+  };
+  const repos: SettingsEntry[] = isOwner
+    ? [hosted ? { ...reposHead, body: <RepoLinksPanel projectId={id} /> } : notice(reposHead, local("account for a repository link to hang off"))]
+    : [];
+
+  const fedHead = {
+    id: "federation",
+    label: "Federation",
+    icon: RadioTowerIcon,
+    gist: "Ariko pollen feed",
+    description: `Anchoring ${title} to an Ariko plant serves its journal as a pollen feed — the transport the federation reads. The feed itself is hosted-only; the anchor travels with the bundle.`,
+  };
+  const federation: SettingsEntry = hosted
+    ? { ...fedHead, body: <FederationPanel project={project} updateProject={updateProject} /> }
+    : notice(fedHead, local("hosted API to serve its feed from"));
+
+  const groups: SettingsGroup[] = [
+    { id: "access", label: "Access", icon: UsersIcon, blurb: "Who else can read this project.", entries: share },
+    { id: "integrations", label: "Integrations", icon: PlugIcon, blurb: "Repositories and the federation feed.", entries: [...repos, federation] },
+    {
+      id: "product",
+      label: "Product",
+      icon: BoxesIcon,
+      blurb: "The apps this graph describes and what they stand on.",
+      entries: [
+        {
+          id: "products",
+          label: "Products",
+          icon: BoxesIcon,
+          gist: "Apps sharing one graph",
+          description:
+            "A project can describe a family of apps sharing one graph. Naming them lets every page scope to one — and lets a web-only dashboard stop dragging down your Android numbers.",
+          body: <ProductManagerPanel projectId={id} project={project} updateProject={updateProject} readOnly={!isOwner} />,
+        },
+        {
+          id: "positioning",
+          label: "Positioning",
+          icon: CompassIcon,
+          gist: "Elements of value",
+          description: `The elements of value ${title} stands on, how much, and what each level means in your own words. A promise is weighed against these; a draft weighs nothing until you activate it.`,
+          body: <PositioningPanel projectId={id} />,
+        },
+      ],
+    },
+    {
+      id: "display",
+      label: "Display",
+      icon: EyeIcon,
+      blurb: "How this project is drawn for you.",
+      entries: [
+        {
+          id: "display",
+          label: "Display preferences",
+          icon: EyeIcon,
+          gist: "Only what you see",
+          description: `How ${title} is drawn for you. These stay in this browser — they are not part of the project, so nobody else sees them and an export never carries them.`,
+          body: <DisplayPreferencesPanel projectId={id} include="all" />,
+        },
+      ],
+    },
+    {
+      id: "danger",
+      label: "Danger zone",
+      icon: TriangleAlertIcon,
+      blurb: "Changes the project itself.",
+      tone: "danger",
+      // The seed's own archiveProject rejects (the provider is the backstop), but
+      // a control that always fails isn't a control.
+      entries:
+        !isSeedProjectId(id) && isOwner
+          ? [
+              {
+                id: "danger",
+                label: "Danger zone",
+                icon: TriangleAlertIcon,
+                gist: "Delete the project",
+                tone: "danger",
+                description: "Actions here change the project itself, not what you are looking at.",
+                body: (
+                  <DangerZone
+                    subject={title}
+                    deleting={deleting}
+                    disabled={loading || deleting}
+                    requestDelete={() => setDeleteOpen(true)}
+                  />
+                ),
+              },
+            ]
+          : [],
+    },
+  ].filter((g) => g.entries.length > 0) as SettingsGroup[];
+
+  const model: SettingsModel = {
+    scope: "project",
+    title: "Settings",
+    subject: title,
+    groups,
+    activeGroupId: section.activeGroupId,
+    selectGroup: section.selectGroup,
+    crossLink: { href: "/settings", label: "Your settings", hint: "Appearance, account and agent tokens — for every project" },
+  };
+
   return (
     <>
       <PageShell title="Settings">
-        <PageSurface maxWidth="max-w-3xl" contentClassName="flex flex-col gap-10">
-          {/* Sharing is hosted-only (a browser-held project has no account to
-              share from) and the owner's alone. */}
-          {hosted && isOwner && (
-            <section className="flex flex-col gap-3">
-              <div className="flex flex-col gap-1">
-                <h2 className="text-lg font-semibold">Share</h2>
-                <p className="text-sm text-muted-foreground">
-                  Give someone read-only access to {title} by their GitHub username. It shows up in
-                  their projects the next time they open Arkaik, and you can take it back whenever
-                  you like.
-                </p>
-              </div>
-              <SharePanel projectId={id} />
-            </section>
-          )}
-
-          {isOwner && (
-            <section className="flex flex-col gap-3">
-              <div className="flex flex-col gap-1">
-                <h2 className="text-lg font-semibold">Linked repositories</h2>
-                <p className="text-sm text-muted-foreground">
-                  Pull requests merged in these repositories move {title}&rsquo;s acceptances. Tell
-                  each link which platform it builds, and a merge there marks only that platform
-                  shipped.
-                </p>
-              </div>
-              {hosted ? (
-                <RepoLinksPanel projectId={id} />
-              ) : (
-                <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                  This project lives in this browser, so there is no account for a repository link
-                  to hang off. Move it to your account from the projects page and the links appear
-                  here.
-                </p>
-              )}
-            </section>
-          )}
-
-          <section className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <h2 className="text-lg font-semibold">Federation</h2>
-              <p className="text-sm text-muted-foreground">
-                Anchoring {title} to an Ariko plant serves its journal as a pollen feed — the
-                transport the federation reads. The feed itself is hosted-only; the anchor
-                travels with the bundle.
-              </p>
-            </div>
-            {hosted ? (
-              <FederationPanel project={project} updateProject={updateProject} />
-            ) : (
-              <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                This project lives in this browser, so there is no hosted API to serve its feed
-                from. Move it to your account from the projects page and the feed setting appears
-                here.
-              </p>
-            )}
-          </section>
-
-          <section className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <h2 className="text-lg font-semibold">Products</h2>
-              <p className="text-sm text-muted-foreground">
-                A project can describe a family of apps sharing one graph. Naming them lets every
-                page scope to one &mdash; and lets a web-only dashboard stop dragging down your
-                Android numbers.
-              </p>
-            </div>
-            {/* The panel reads the node list itself: member counts and the
-                reassignment a deletion offers both need it, and nothing else
-                on this page does. */}
-            <ProductManagerPanel
-              projectId={id}
-              project={project}
-              updateProject={updateProject}
-              readOnly={!isOwner}
-            />
-          </section>
-
-          <section className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <h2 className="text-lg font-semibold">Positioning</h2>
-              <p className="text-sm text-muted-foreground">
-                {/* One expression, for the reason the Display preferences note gives. */}
-                {`The elements of value ${title} stands on, how much, and what each level means in your own words. A promise is weighed against these; a draft weighs nothing until you activate it.`}
-              </p>
-            </div>
-            <PositioningPanel projectId={id} />
-          </section>
-
-          <section className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <h2 className="text-lg font-semibold">Display preferences</h2>
-              <p className="text-sm text-muted-foreground">
-                {/* One expression rather than text around `{title}`: the JSX compiler
-                    trims the leading space of a text child that follows an expression,
-                    so the interpolated title ran straight into the next word. */}
-                {`How ${title} is drawn for you. These stay in this browser — they are not part of the project, so nobody else sees them and an export never carries them.`}
-              </p>
-            </div>
-            <DisplayPreferencesPanel projectId={id} />
-          </section>
-
-          {/* The seed's own archiveProject rejects with an error (the provider
-              is the backstop), but a control that always fails isn't a
-              control — the UI just doesn't offer deletion for the public map. */}
-          {!isSeedProjectId(id) && isOwner && (
-            <section className="flex flex-col gap-3">
-              <div className="flex flex-col gap-1">
-                <h2 className="text-lg font-semibold text-destructive">Danger zone</h2>
-                <p className="text-sm text-muted-foreground">
-                  Actions here change the project itself, not what you are looking at.
-                </p>
-              </div>
-              <div className="flex flex-col gap-3 rounded-lg border border-destructive/40 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">Delete this project</p>
-                  <p className="text-sm text-muted-foreground">
-                    {title} disappears from your projects, along with its nodes, edges and
-                    history.
-                  </p>
-                </div>
-                <Button
-                  variant="destructive"
-                  className="shrink-0 cursor-pointer"
-                  disabled={loading || deleting}
-                  onClick={() => setDeleteOpen(true)}
-                >
-                  {deleting ? "Deleting…" : "Delete project"}
-                </Button>
-              </div>
-            </section>
-          )}
-        </PageSurface>
+        <SettingsFrame model={model} />
       </PageShell>
 
       {!isSeedProjectId(id) && isOwner && (

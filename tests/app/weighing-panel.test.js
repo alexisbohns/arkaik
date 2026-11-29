@@ -137,7 +137,7 @@ check("it has a draft button and an activate button", /Save as draft/.test(posit
 check("the draft button saves a draft; only the other activates", /save\("draft"\)/.test(positioning) && /save\("active"\)/.test(positioning));
 check("it says a draft weighs nothing", /feeds no weight until/.test(positioning));
 check("it carries data hooks", ["data-positioning", "data-positioning-element", "data-positioning-draft"].every((h) => positioning.includes(h)));
-check("Settings mounts it, in the project's own words", /<PositioningPanel projectId=\{id\}/.test(settings) && /<h2 className="text-lg font-semibold">Positioning<\/h2>/.test(settings));
+check("Settings mounts it, in the project's own words", /<PositioningPanel projectId=\{id\}/.test(settings) && /label: "Positioning"/.test(settings));
 
 // --- History ----------------------------------------------------------------------------
 check("History words both weighing events instead of printing a raw type", /case "weighing\.assessment\.recorded"/.test(describe) && /case "weighing\.set\.saved"/.test(describe));

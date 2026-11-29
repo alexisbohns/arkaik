@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { CheckIcon, CopyIcon, KeyRoundIcon, Loader2Icon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
-import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,7 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useAuthStatus } from "@/lib/hooks/useAuthStatus";
+import { DEFAULT_SCOPES, SCOPE_OPTIONS, useTokensModel, type TokenRecord } from "@/components/settings/tokens-model";
 
 /**
  * Agent-token management (db/migrations/007_api_tokens.sql).
@@ -24,38 +23,6 @@ import { useAuthStatus } from "@/lib/hooks/useAuthStatus";
  * nothing until `useAuthStatus` confirms auth is configured, so the default
  * local-first deployment never shows a token surface it cannot serve.
  */
-
-/** Mirrors TOKEN_SCOPES in lib/services/tokens.ts; the server re-validates. */
-const SCOPE_OPTIONS = [
-  { id: "graph:read", label: "Read graph", hint: "List and inspect nodes, edges, and journal" },
-  { id: "graph:write", label: "Write graph", hint: "Create, update, and delete nodes and edges" },
-  { id: "synk", label: "Synk backups", hint: "Read and write project backups" },
-  { id: "quality:append", label: "Append quality signals", hint: "Record a tripped Kritik signal — nothing else: no reads, no graph writes" },
-  { id: "release:append", label: "Mark acceptances live", hint: "Record that an acceptance went live on one platform — nothing else: no reads, no other writes" },
-  { id: "screenshot:append", label: "Record screenshots", hint: "Post screenshot URLs for views and acceptances — nothing else: no reads, no status writes" },
-] as const;
-
-const DEFAULT_SCOPES = ["graph:read", "graph:write"];
-
-interface TokenRecord {
-  id: string;
-  name: string;
-  prefix: string;
-  scopes: string[];
-  createdAt: string;
-  lastUsedAt: string | null;
-  expiresAt: string | null;
-  revokedAt: string | null;
-}
-
-function formatDate(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-}
-
-function isExpired(token: TokenRecord): boolean {
-  return token.expiresAt !== null && new Date(token.expiresAt).getTime() <= Date.now();
-}
 
 function CopyButton({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
@@ -78,93 +45,20 @@ function CopyButton({ value }: { value: string }) {
 }
 
 export function TokenManager() {
-  const status = useAuthStatus();
-  const [tokens, setTokens] = useState<TokenRecord[] | null>(null);
-  /**
-   * Why this exists instead of `setTokens([])` on failure (audit
-   * `quality-frontend-5`, with issue #362).
-   *
-   * An empty list is a fact about the account — "you have no tokens" — and a
-   * failed read is the absence of any fact at all. Coercing one into the other
-   * made a 500 render "No tokens yet.", which invites the reader to mint a
-   * duplicate of a token they already have and cannot see. `RestoreDialog` keeps
-   * the same distinction for the same reason; so does the projects listing's
-   * "not-knowing must not look like not-backed-up" rule.
-   */
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const model = useTokensModel();
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<string[]>(DEFAULT_SCOPES);
-  const [minting, setMinting] = useState(false);
-  const [freshSecret, setFreshSecret] = useState<string | null>(null);
   const scopeFieldId = useId();
-
-  const signedIn = status.state === "signed-in";
-
-  const refresh = useCallback(async () => {
-    setLoadError(null);
-    try {
-      const res = await fetch("/api/tokens");
-      if (!res.ok) {
-        setLoadError(`Unable to load your tokens (HTTP ${res.status}).`);
-        return;
-      }
-      const body = (await res.json()) as { tokens: TokenRecord[] };
-      setTokens(body.tokens);
-    } catch (err) {
-      // The `void refresh()` call sites cannot await this, so an uncaught throw
-      // here was an unhandled rejection and nothing on screen ever said so.
-      console.error("[TokenManager] Failed to load tokens:", err);
-      setLoadError(err instanceof Error ? err.message : "Unable to load your tokens.");
-    }
-  }, []);
-
-  useEffect(() => {
-    if (signedIn) void refresh();
-  }, [signedIn, refresh]);
-
+  const { tokens, loadError, refresh, freshSecret, minting } = model;
+  const status = { state: model.auth };
+  const signedIn = model.auth === "signed-in";
+  const formatDate = model.formatDate;
+  const isExpired = (t: TokenRecord) => model.stateOf(t) === "expired";
+  const revoke = model.revoke;
   async function mint() {
-    if (!name.trim() || scopes.length === 0) return;
-    setMinting(true);
-    try {
-      const res = await fetch("/api/tokens", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), scopes }),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
-        toast.error(body.message ?? body.error ?? "Could not create the token.");
-        return;
-      }
-      const body = (await res.json()) as { secret: string };
-      setFreshSecret(body.secret);
+    if (await model.mint(name, scopes)) {
       setName("");
       setScopes(DEFAULT_SCOPES);
-      await refresh();
-    } catch (err) {
-      // A network throw used to reach nobody: the `finally` reset the button and
-      // the rejection escaped, so the form simply went quiet.
-      console.error("[TokenManager] Failed to create token:", err);
-      toast.error("Could not create the token.");
-    } finally {
-      setMinting(false);
-    }
-  }
-
-  async function revoke(token: TokenRecord) {
-    try {
-      const res = await fetch(`/api/tokens/${encodeURIComponent(token.id)}`, { method: "DELETE" });
-      if (!res.ok && res.status !== 404) {
-        toast.error("Could not revoke the token.");
-        return;
-      }
-      toast.success(`Revoked “${token.name}”.`);
-      await refresh();
-    } catch (err) {
-      // Said out loud rather than left to the console: a revoke that silently
-      // does nothing reads as a revoke that worked, and the token stays live.
-      console.error("[TokenManager] Failed to revoke token:", err);
-      toast.error("Could not revoke the token.");
     }
   }
 
@@ -192,29 +86,25 @@ export function TokenManager() {
               Copy this token now
             </CardTitle>
             <CardDescription>
-              This is the only time it will be shown. It is stored hashed and cannot be recovered — if you
-              lose it, revoke it and create another.
+              This is the only time it will be shown. It is stored hashed and cannot be recovered — if you lose it, revoke it and create
+              another.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap items-center gap-2">
-            <code className="min-w-0 flex-1 truncate rounded bg-muted px-3 py-2 font-mono text-sm">
-              {freshSecret}
-            </code>
+            <code className="min-w-0 flex-1 truncate rounded bg-muted px-3 py-2 font-mono text-sm">{freshSecret}</code>
             <CopyButton value={freshSecret} />
-            <Button variant="ghost" size="sm" onClick={() => setFreshSecret(null)}>
+            <Button variant="ghost" size="sm" onClick={() => model.dismissSecret()}>
               Done
             </Button>
           </CardContent>
         </Card>
       ) : null}
-
       <Card>
         <CardHeader>
           <CardTitle>Create a token</CardTitle>
           <CardDescription>
-            Give it to <code className="font-mono text-xs">arkaik</code> as{" "}
-            <code className="font-mono text-xs">ARKAIK_TOKEN</code> so a coding agent can read and edit
-            this account&rsquo;s projects.
+            Give it to <code className="font-mono text-xs">arkaik</code> as <code className="font-mono text-xs">ARKAIK_TOKEN</code> so a
+            coding agent can read and edit this account&rsquo;s projects.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
@@ -231,19 +121,13 @@ export function TokenManager() {
                 does. The box itself was previously unstyled, so it ignored the
                 theme entirely (audit `shadcn-5`). */}
             {SCOPE_OPTIONS.map((scope) => (
-              <Label
-                key={scope.id}
-                htmlFor={`${scopeFieldId}-${scope.id}`}
-                className="items-start gap-2 text-sm font-normal"
-              >
+              <Label key={scope.id} htmlFor={`${scopeFieldId}-${scope.id}`} className="items-start gap-2 text-sm font-normal">
                 <Checkbox
                   id={`${scopeFieldId}-${scope.id}`}
                   className="mt-1"
                   checked={scopes.includes(scope.id)}
                   onCheckedChange={(checked) =>
-                    setScopes((prev) =>
-                      checked === true ? [...prev, scope.id] : prev.filter((s) => s !== scope.id),
-                    )
+                    setScopes((prev) => (checked === true ? [...prev, scope.id] : prev.filter((s) => s !== scope.id)))
                   }
                 />
                 <span>
@@ -261,7 +145,6 @@ export function TokenManager() {
           </div>
         </CardContent>
       </Card>
-
       <Card>
         <CardHeader>
           <CardTitle>Your tokens</CardTitle>
@@ -292,16 +175,10 @@ export function TokenManager() {
                   <li key={token.id} className="flex flex-wrap items-center gap-3 py-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <span className={dead ? "text-muted-foreground line-through" : "font-medium"}>
-                          {token.name}
-                        </span>
-                        <code className="font-mono text-xs text-muted-foreground">
-                          ark_{token.prefix}…
-                        </code>
+                        <span className={dead ? "text-muted-foreground line-through" : "font-medium"}>{token.name}</span>
+                        <code className="font-mono text-xs text-muted-foreground">ark_{token.prefix}…</code>
                         {token.revokedAt ? <Badge variant="outline">Revoked</Badge> : null}
-                        {!token.revokedAt && isExpired(token) ? (
-                          <Badge variant="outline">Expired</Badge>
-                        ) : null}
+                        {!token.revokedAt && isExpired(token) ? <Badge variant="outline">Expired</Badge> : null}
                       </div>
                       <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
                         <span>{token.scopes.join(", ") || "no scopes"}</span>
