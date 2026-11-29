@@ -44,7 +44,7 @@ export function DisplayPreferencesPanel({ projectId }: { projectId: string }) {
   const panels = usePanelPreferences();
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border p-4">
+    <div data-settings-box="" className="flex flex-col gap-3 rounded-lg border p-4">
       {/* The one preference here that is the reader's rather than this
           project's: it lives under its own key and every project reads it,
           so the sentence says so instead of letting "these stay in this

@@ -305,6 +305,7 @@ export function ProductManagerPanel({ projectId, project, updateProject, readOnl
         {nodesError && (
           <div
             role="alert"
+            data-settings-box="error"
             className="flex flex-col items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3"
           >
             <p className="text-sm">
@@ -324,18 +325,19 @@ export function ProductManagerPanel({ projectId, project, updateProject, readOnl
           </div>
         )}
         {products.length === 0 ? (
-          <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+          <p data-settings-box="dashed" className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
             {readOnly
               ? "This project describes one product."
               : "This project describes one product. Add another — an admin dashboard, a public API, a CLI — and every page gains a scope selector for moving between them."}
           </p>
         ) : (
-          <ul className="flex flex-col gap-2">
+          <ul data-settings-list="" className="flex flex-col gap-2">
             {products.map((product) => {
               const count = memberCounts[product.id] ?? 0;
               return (
                 <li
                   key={product.id}
+                  data-settings-box=""
                   className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0">

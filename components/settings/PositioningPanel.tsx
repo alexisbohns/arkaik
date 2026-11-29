@@ -138,12 +138,12 @@ export function PositioningPanel({ projectId }: { projectId: string }) {
   return (
     <div data-positioning data-positioning-status={status} className="flex flex-col gap-4">
       {malformed && (
-        <p data-positioning-malformed className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+        <p data-positioning-malformed data-settings-box="dashed" className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
           Your saved positioning is malformed and is ignored.{canEdit ? " Saving will replace it." : ""}
         </p>
       )}
       {status === "draft" && (
-        <p data-positioning-draft className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+        <p data-positioning-draft data-settings-box="dashed" className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
           {canEdit ? "This is a draft. It feeds no weight until you save it as active." : "This is a draft. It feeds no weight yet."}
         </p>
       )}
@@ -227,9 +227,12 @@ export function PositioningPanel({ projectId }: { projectId: string }) {
             </Button>
           </>
         )}
-        <span data-positioning-count className="text-xs text-muted-foreground">
-          {standingOn.length === 0 ? "No element chosen yet." : `${standingOn.length} element${standingOn.length === 1 ? "" : "s"} stood on.`}
-        </span>
+        {/* Nothing chosen says nothing: the disabled Save already tells it. */}
+        {standingOn.length > 0 && (
+          <span data-positioning-count className="text-xs text-muted-foreground">
+            {`${standingOn.length} element${standingOn.length === 1 ? "" : "s"} stood on.`}
+          </span>
+        )}
       </div>
     </div>
   );

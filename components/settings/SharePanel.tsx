@@ -97,7 +97,7 @@ export function SharePanel({ projectId }: SharePanelProps) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
-        <div className="flex gap-2">
+        <div data-field-group="" className="flex gap-2">
           <Input
             placeholder="GitHub username"
             aria-label="GitHub username"
@@ -142,7 +142,7 @@ export function SharePanel({ projectId }: SharePanelProps) {
       ) : shares.length === 0 ? (
         <p className="text-sm text-muted-foreground">Not shared with anyone yet.</p>
       ) : (
-        <ul className="flex flex-col divide-y rounded-md border">
+        <ul data-settings-list="" className="flex flex-col divide-y rounded-md border">
           {shares.map((entry) => (
             <li key={entry.providerAccountId} className="flex items-center gap-3 px-3 py-2">
               {/* GitHub serves an avatar for any login at this address, so there
