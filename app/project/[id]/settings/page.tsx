@@ -187,7 +187,7 @@ export default function ProjectSettingsPage() {
           icon: EyeIcon,
           gist: "Only what you see",
           description: `How ${title} is drawn for you. These stay in this browser — they are not part of the project, so nobody else sees them and an export never carries them.`,
-          body: <DisplayPreferencesPanel projectId={id} include="all" />,
+          body: <DisplayPreferencesPanel projectId={id} include="project" />,
         },
       ],
     },

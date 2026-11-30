@@ -559,6 +559,15 @@ export function buildProjectCommands({ projectId, customMaps }: ProjectCommandIn
       target: { kind: "href", href: "/projects" },
     },
     {
+      id: "your-settings",
+      label: "Your settings",
+      group: "actions",
+      icon: "settings",
+      keywords: ["account", "appearance", "panel look", "preferences", "sign out"],
+      hint: "Account, appearance and agent tokens",
+      target: { kind: "href", href: "/settings" },
+    },
+    {
       id: "tokens",
       label: "Agent tokens",
       group: "actions",

@@ -17,6 +17,7 @@ import {
   LogOutIcon,
   RotateCcwIcon,
   Settings2Icon,
+  SettingsIcon,
   Share2Icon,
 } from "lucide-react";
 import { signIn, signOut } from "next-auth/react";
@@ -318,6 +319,12 @@ export function ProjectSwitcher({
                 </DropdownMenuLabel>
                 {/* Account-level, like sign-out — a token reaches every project
                     of the account, not the one currently open. */}
+                <DropdownMenuItem asChild className="cursor-pointer gap-2">
+                  <Link href="/settings">
+                    <SettingsIcon className="size-4" />
+                    <span>Your settings</span>
+                  </Link>
+                </DropdownMenuItem>
                 <DropdownMenuItem asChild className="cursor-pointer gap-2">
                   <Link href="/settings/tokens">
                     <KeyRoundIcon className="size-4" />
