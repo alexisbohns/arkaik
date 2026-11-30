@@ -108,7 +108,7 @@ export default function ProjectSettingsPage() {
   const notice = (entry: Omit<SettingsEntry, "body">, reason: string): SettingsEntry => ({
     ...entry,
     unavailable: { reason },
-    body: <UnavailableNotice reason={reason} />,
+    body: <UnavailableNotice id={entry.id} reason={reason} />,
   });
 
   const share: SettingsEntry[] =

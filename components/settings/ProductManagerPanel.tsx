@@ -331,7 +331,7 @@ export function ProductManagerPanel({ projectId, project, updateProject, readOnl
               : "This project describes one product. Add another — an admin dashboard, a public API, a CLI — and every page gains a scope selector for moving between them."}
           </p>
         ) : (
-          <ul data-settings-list="" className="flex flex-col gap-2">
+          <ul data-settings-list="cards" className="flex flex-col gap-2">
             {products.map((product) => {
               const count = memberCounts[product.id] ?? 0;
               return (
