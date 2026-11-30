@@ -51,7 +51,8 @@ app/
     pyramid/                  # Value-elements aggregation
     changelog/ + history/     # Releases + backlog, and the raw event log
     settings/                 # Project settings, products, linked repos
-  settings/tokens/            # Account-level `ark_` API token management
+  settings/                   # Your settings: account, appearance, agent tokens
+    tokens/                   # Door onto the Agent tokens section (old links, CLI errors)
   p/[id]/                     # Publik snapshot preview
   arkademy/                   # The Arkademy: thinking tools by example (/arkademy, the Business Model Canvas cover)
   generate/                   # Prompt builder for LLM-assisted bundle generation

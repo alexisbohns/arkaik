@@ -1,6 +1,6 @@
 "use client";
 
-import { GithubIcon, KeyRoundIcon, LogOutIcon, UserRoundIcon } from "lucide-react";
+import { GithubIcon, KeyRoundIcon, LogOutIcon, SettingsIcon, UserRoundIcon } from "lucide-react";
 import { signIn, signOut } from "next-auth/react";
 import Link from "next/link";
 
@@ -87,6 +87,12 @@ export function AuthButton() {
         <DropdownMenuSeparator />
         {/* Tokens belong to the account, not to a project — so the account menu
             is the one place they are always reachable from. */}
+        <DropdownMenuItem asChild className="cursor-pointer">
+          <Link href="/settings">
+            <SettingsIcon />
+            <span>Your settings</span>
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem asChild className="cursor-pointer">
           <Link href="/settings/tokens">
             <KeyRoundIcon />

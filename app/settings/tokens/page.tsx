@@ -1,13 +1,11 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
-import { TokenManager } from "@/components/settings/TokenManager";
+import { AccountSettings } from "@/components/settings/AccountSettings";
 
 /**
- * /settings/tokens — agent-token management (db/migrations/007_api_tokens.sql).
- *
- * A thin server shell around a client component: everything here depends on the
- * session, and `TokenManager` already hides itself when auth is unconfigured, so
- * this page stays harmless on a local-first deployment with no database.
+ * /settings/tokens — kept as a door (the account menu, docs and old links point
+ * here): your settings, opened on Agent tokens.
  */
 export const metadata: Metadata = {
   title: "Agent tokens · arkaik",
@@ -16,15 +14,8 @@ export const metadata: Metadata = {
 
 export default function TokensSettingsPage() {
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-10">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Agent tokens</h1>
-        <p className="text-sm text-muted-foreground">
-          Tokens let the <code className="font-mono text-xs">arkaik</code> CLI and MCP server act as you
-          from a terminal or CI. They are shown once, stored hashed, and can be revoked at any time.
-        </p>
-      </header>
-      <TokenManager />
-    </main>
+    <Suspense>
+      <AccountSettings initialSection="tokens" />
+    </Suspense>
   );
 }

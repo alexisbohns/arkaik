@@ -1,6 +1,8 @@
 "use client";
 
 import type { ReactNode } from "react";
+import Link from "next/link";
+import { ArrowLeftIcon, ArrowUpRightIcon } from "lucide-react";
 
 import { PageSurface } from "@/components/layout/PageSurface";
 import { allEntries, anchorId, type SettingsEntry, type SettingsModel } from "@/components/settings/settings-model";
@@ -57,6 +59,19 @@ export function EntryView({
   );
 }
 
+/** The other settings surface, said once at the foot of the page. */
+function CrossLink({ link }: { link: SettingsModel["crossLink"] }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      <Link href={link.href} className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline">
+        <span>{link.label}</span>
+        <ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
+      </Link>
+      {` — ${link.hint}`}
+    </p>
+  );
+}
+
 /**
  * The settings surface, for a project or for the reader's account: the `frame`
  * slot. The base is the shipped layout — one long column, every entry stacked.
@@ -70,11 +85,24 @@ export function SettingsFrame({ model }: { model: SettingsModel }) {
         {allEntries(model).map((entry) => (
           <EntryView key={entry.id} entry={entry} />
         ))}
+        <CrossLink link={model.crossLink} />
       </PageSurface>
     );
   } else {
     base = (
       <main data-settings-scroll="" className="mx-auto flex w-full max-w-3xl flex-col gap-10 px-6 py-10">
+        {model.chrome ? (
+          <div className="flex items-center justify-between gap-3">
+            <Link
+              href={model.chrome.back.href}
+              className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+            >
+              <ArrowLeftIcon className="size-4" aria-hidden="true" />
+              <span>{model.chrome.back.label}</span>
+            </Link>
+            {model.chrome.actions}
+          </div>
+        ) : null}
         <header className="flex flex-col gap-1">
           <h1 className="text-2xl font-semibold tracking-tight">{model.title}</h1>
           <p className="text-sm text-muted-foreground">{model.subject}</p>
