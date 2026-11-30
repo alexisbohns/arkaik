@@ -1,7 +1,12 @@
 "use client";
 
-import { SegmentedControl } from "@/components/ui/segmented-control";
-import { useDisplayPrefsModel } from "@/components/settings/display-prefs-model";
+import { useId, useState } from "react";
+import { ChevronDownIcon } from "lucide-react";
+
+import { useDisplayPrefsModel, type PrefRow } from "@/components/settings/display-prefs-model";
+import { PrefThumb } from "@/components/settings/PrefThumb";
+import { ST_FONT } from "@/components/settings/settings-kit";
+import { cn } from "@/lib/utils";
 
 /**
  * How this reader wants things drawn — the settings that change a display
@@ -14,31 +19,61 @@ import { useDisplayPrefsModel } from "@/components/settings/display-prefs-model"
  * buttons and no dirty state.
  *
  * `include` splits the browser-wide rows (the reader's own settings) from the
- * per-project one (this project's settings).
+ * per-project one (this project's settings). Each row is a radio group of
+ * option tiles, each tile a little picture of what it does.
  */
 export function DisplayPreferencesPanel({ projectId, include = "all" }: { projectId?: string; include?: "browser" | "project" | "all" }) {
   const model = useDisplayPrefsModel({ projectId, include });
-
   return (
-    <div data-settings-prefs="" className="flex flex-col gap-3 rounded-lg border p-4">
+    <div data-settings-prefs="" className={cn("st-prefs st-prefs--tiles", ST_FONT)}>
       {model.rows.map((row) => (
-        <div key={row.id} data-settings-pref={row.id} className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">{row.label}</p>
-            <p className="text-sm text-muted-foreground">
-              {row.description}
-              {row.scope === "browser" ? " Applies to every project in this browser." : null}
-            </p>
-          </div>
-          <SegmentedControl
-            className="shrink-0 self-start"
-            ariaLabel={row.ariaLabel}
-            options={row.options}
-            value={row.value}
-            onChange={row.onChange}
-          />
-        </div>
+        <PrefTiles key={row.id} row={row} />
       ))}
+    </div>
+  );
+}
+
+const scopeNote = (row: PrefRow) => (row.scope === "browser" ? "Every project in this browser" : "This project only");
+
+function PrefTiles({ row }: { row: PrefRow }) {
+  const name = useId();
+  const descId = useId();
+  const labelId = useId();
+  const [open, setOpen] = useState(false);
+  return (
+    <div role="group" aria-labelledby={labelId} data-settings-pref={row.id} className="st-pref st-pref--tiles st-pref--thumbs" data-st-hue="tonal">
+      <div className="st-pref-legend">
+        <span id={labelId} className="st-pref-label">
+          {row.label}
+        </span>
+        <span className="st-chip st-chip--scope" data-scope={row.scope}>
+          {scopeNote(row)}
+        </span>
+      </div>
+      <div className="st-opts" role="radiogroup" aria-label={row.ariaLabel}>
+        {row.options.map((opt) => {
+          const on = opt.id === row.value;
+          return (
+            <label key={opt.id} className="st-opt" data-on={on ? "" : undefined}>
+              <input type="radio" name={name} value={opt.id} checked={on} onChange={() => row.onChange(opt.id)} />
+              <PrefThumb row={row.id} option={opt.id} />
+              <span className="st-opt-label">
+                <opt.icon aria-hidden="true" />
+                <span>{opt.label}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      <button type="button" className="st-link st-pref-toggle" aria-expanded={open} aria-controls={descId} onClick={() => setOpen((v) => !v)}>
+        <span>What this changes</span>
+        <ChevronDownIcon aria-hidden="true" />
+      </button>
+      {open ? (
+        <p id={descId} className="st-pref-desc">
+          {row.description}
+        </p>
+      ) : null}
     </div>
   );
 }

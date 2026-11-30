@@ -341,7 +341,9 @@ def live_attrs(sel):
 css = emit(parse(css), live_attrs)
 for name in set(re.findall(r"@keyframes ([\w-]+)", css)):
     if len(re.findall(rf"\b{re.escape(name)}\b", css)) == 1:
-        css = re.sub(rf"@keyframes {re.escape(name)} \{{.*?\n\}}\n", "", css, flags=re.S)
+        # Up to the brace at the keyframes' OWN indent: one nested in an @media
+        # closes at "  }", and stopping at the first column-0 "}" ate the @media's.
+        css = re.sub(rf"^([ \t]*)@keyframes {re.escape(name)} \{{.*?\n\1\}}\n", "", css, flags=re.S | re.M)
 
 # ── Pass 4: hand patches, appends, header ──────────────────────────────────────
 
