@@ -208,7 +208,7 @@ export function RepoLinksPanel({ projectId }: RepoLinksPanelProps) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <div data-field-group="" className="flex flex-col gap-2 sm:flex-row">
           <Input
             placeholder="owner/repository"
             value={repo}
@@ -230,7 +230,7 @@ export function RepoLinksPanel({ projectId }: RepoLinksPanelProps) {
             className="font-mono sm:w-56"
           />
         </div>
-        <div className="flex gap-2">
+        <div data-field-group="" className="flex gap-2">
           <Select value={platform} onValueChange={setPlatform}>
             <SelectTrigger className="flex-1">
               <SelectValue />
@@ -276,7 +276,7 @@ export function RepoLinksPanel({ projectId }: RepoLinksPanelProps) {
           acceptances.
         </p>
       ) : (
-        <ul className="flex flex-col divide-y rounded-md border">
+        <ul data-settings-list="" className="flex flex-col divide-y rounded-md border">
           {/* Keyed on repository AND path: one monorepo can hold several
               links, and keying on the name alone would make React reuse one
               row for all of them. */}
@@ -314,30 +314,47 @@ export function RepoLinksPanel({ projectId }: RepoLinksPanelProps) {
         </ul>
       )}
 
-      <p className="text-xs text-muted-foreground">
-        A pull request moves an acceptance when its title or body mentions the acceptance id (for
-        example <code className="font-mono">AC-guest-checkout</code>), and the project has opted in
-        with <code className="font-mono">ref_policy</code>. Leave the path blank for a repository
-        that builds one thing. For a monorepo, link it <em>once per app</em> with the folder that
-        app lives in — <code className="font-mono">apps/ios</code> as iOS,{" "}
-        <code className="font-mono">apps/webapp</code> as Web — and the platform is read from the
-        files each pull request changed, with nothing to remember. A path matches whole folders and
-        is case-sensitive: <code className="font-mono">apps/ios</code> never matches{" "}
-        <code className="font-mono">apps/ios-legacy</code> or <code className="font-mono">Apps/iOS</code>.
-      </p>
-      <p className="text-xs text-muted-foreground">
-        A pull request can still name its own platform with{" "}
-        <code className="font-mono">AC-guest-checkout@ios</code>, which overrides both the path and
-        the choice above. A link with no path covers the whole repository and is what anything
-        outside every path falls back to; with no such link, a pull request touching none of the
-        paths moves nothing and the delivery response says why — as does one arkaik could not read
-        the changed files for, which needs this deployment&rsquo;s GitHub App private key. Under{" "}
-        <em>All platforms</em>, a pull request that names no platform moves the base status, which
-        moves the acceptance on every platform that has no per-platform status of its own — not on
-        none. When a link names one platform and a pull request names an acceptance that does
-        not list it, nothing is moved at all — the delivery response says so rather than falling
-        back to moving every platform.
-      </p>
+      {/* How a merge moves an acceptance, in the order someone sets it up —
+          then the edge cases, one line each. This used to be two paragraphs
+          of small print that said all of it and explained none of it. */}
+      <section data-repos-guide="" aria-labelledby="repos-guide-title" className="flex flex-col gap-3 text-sm">
+        <h4 id="repos-guide-title" className="font-semibold">
+          How a merge moves an acceptance
+        </h4>
+        <ol data-repos-steps="" className="flex flex-col gap-2">
+          <li>
+            <strong>Mention it.</strong>{" "}Put the acceptance id in the pull request&rsquo;s title or body:{" "}
+            <code className="font-mono">AC-guest-checkout</code>. The project needs{" "}
+            <code className="font-mono">ref_policy</code> turned on.
+          </li>
+          <li>
+            <strong>The link picks the platform.</strong>{" "}A repository that builds one thing: leave the
+            folder blank. A monorepo: link it once per app with that app&rsquo;s folder &mdash;{" "}
+            <code className="font-mono">apps/ios</code> as iOS, <code className="font-mono">apps/webapp</code>{" "}
+            as Web &mdash; and the files a pull request changes decide.
+          </li>
+          <li>
+            <strong>Or say it.</strong>{" "}<code className="font-mono">AC-guest-checkout@ios</code> names the
+            platform for that pull request and wins over the link.
+          </li>
+        </ol>
+        <ul data-repos-notes="" className="flex flex-col gap-1 text-muted-foreground">
+          <li>
+            Folders match exactly: <code className="font-mono">apps/ios</code> is not{" "}
+            <code className="font-mono">apps/ios-legacy</code> or <code className="font-mono">Apps/iOS</code>.
+          </li>
+          <li>
+            A pull request outside every linked folder moves nothing, unless a link with a blank folder
+            covers the rest of the repository.
+          </li>
+          <li>
+            Under <em>All platforms</em>, a pull request that names no platform moves every platform that
+            has no status of its own.
+          </li>
+          <li>If the acceptance doesn&rsquo;t list the linked platform, nothing moves.</li>
+          <li>Whenever nothing moves, the delivery says why.</li>
+        </ul>
+      </section>
     </div>
   );
 }

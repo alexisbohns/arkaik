@@ -63,8 +63,8 @@ export function FederationPanel({ project, updateProject }: FederationPanelProps
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border p-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+    <div data-federation-form="" data-settings-box="" className="flex flex-col gap-3 rounded-lg border p-4">
+      <div data-field-group="" className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Input
           value={slug}
           onChange={(e) => setSlug(e.target.value)}

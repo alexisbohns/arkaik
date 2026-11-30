@@ -124,9 +124,9 @@ export default function ProjectSettingsPage() {
               <div className="flex flex-col gap-1">
                 <h2 className="text-lg font-semibold">Linked repositories</h2>
                 <p className="text-sm text-muted-foreground">
-                  Pull requests in these repositories can move {title}&rsquo;s acceptances. Naming
-                  the platform a repository — or one folder of it — builds for means a merge there
-                  marks only that platform shipped.
+                  Pull requests merged in these repositories move {title}&rsquo;s acceptances. Tell
+                  each link which platform it builds, and a merge there marks only that platform
+                  shipped.
                 </p>
               </div>
               {hosted ? (
