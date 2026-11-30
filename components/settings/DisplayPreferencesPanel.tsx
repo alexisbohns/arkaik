@@ -20,16 +20,49 @@ import { cn } from "@/lib/utils";
  *
  * `include` splits the browser-wide rows (the reader's own settings) from the
  * per-project one (this project's settings). Each row is a radio group of
- * option tiles, each tile a little picture of what it does.
+ * option tiles, each tile a little picture of what it does (Expressive), or a
+ * table row with a segmented choice (Calm).
  */
 export function DisplayPreferencesPanel({ projectId, include = "all" }: { projectId?: string; include?: "browser" | "project" | "all" }) {
   const model = useDisplayPrefsModel({ projectId, include });
+  // Both looks are rendered and app/m3/settings.css shows one: Expressive's
+  // picture tiles, Calm's table rows. The look is set before first paint.
   return (
-    <div data-settings-prefs="" className={cn("st-prefs st-prefs--tiles", ST_FONT)}>
-      {model.rows.map((row) => (
-        <PrefTiles key={row.id} row={row} />
-      ))}
-    </div>
+    <>
+      <div data-settings-prefs="" data-st-look="expressive" className={cn("st-prefs st-prefs--tiles", ST_FONT)}>
+        {model.rows.map((row) => (
+          <PrefTiles key={row.id} row={row} />
+        ))}
+      </div>
+      <div data-settings-prefs="" data-st-look="calm" className="st-calm-prefs st-calm-prefs-table">
+        {model.rows.map((row) => (
+          <div key={row.id} data-settings-pref={row.id} className="st-calm-pref">
+            <div className="st-calm-pref-text">
+              <p className="st-calm-pref-label">{row.label}</p>
+              <span className="st-calm-tag" data-scope={row.scope}>
+                {row.scope === "browser" ? "Every project, this browser" : "This project, this browser"}
+              </span>
+              <p className="st-calm-pref-desc st-calm-clamp">{row.description}</p>
+            </div>
+            <div role="radiogroup" aria-label={row.ariaLabel} className="st-calm-seg">
+              {row.options.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={row.value === o.id}
+                  onClick={() => row.onChange(o.id)}
+                  className="st-calm-seg-opt"
+                >
+                  <o.icon aria-hidden />
+                  <span>{o.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -41,7 +74,13 @@ function PrefTiles({ row }: { row: PrefRow }) {
   const labelId = useId();
   const [open, setOpen] = useState(false);
   return (
-    <div role="group" aria-labelledby={labelId} data-settings-pref={row.id} className="st-pref st-pref--tiles st-pref--thumbs" data-st-hue="tonal">
+    <div
+      role="group"
+      aria-labelledby={labelId}
+      data-settings-pref={row.id}
+      className="st-pref st-pref--tiles st-pref--thumbs"
+      data-st-hue="tonal"
+    >
       <div className="st-pref-legend">
         <span id={labelId} className="st-pref-label">
           {row.label}
@@ -65,7 +104,13 @@ function PrefTiles({ row }: { row: PrefRow }) {
           );
         })}
       </div>
-      <button type="button" className="st-link st-pref-toggle" aria-expanded={open} aria-controls={descId} onClick={() => setOpen((v) => !v)}>
+      <button
+        type="button"
+        className="st-link st-pref-toggle"
+        aria-expanded={open}
+        aria-controls={descId}
+        onClick={() => setOpen((v) => !v)}
+      >
         <span>What this changes</span>
         <ChevronDownIcon aria-hidden="true" />
       </button>
