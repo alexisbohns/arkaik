@@ -238,6 +238,14 @@ jobs:
       - name: Screenshot door planner tests (ci source forced, all-or-nothing, skips)
         run: npm run test:screenshot-door
 
+      # Hosted screenshot storage: magic-byte sniffing, content-addressed keys,
+      # the signed bucket client (fake fetch), and both asset routes' gates.
+      - name: Hosted asset tests (private bucket, authenticated reads)
+        run: npm run test:assets
+
+      - name: Publik preview tests (private asset urls render as a placeholder)
+        run: npm run test:publik-preview
+
       - name: Screenshot staleness tests (derived from the journal, never stored)
         run: npm run test:screenshot-staleness
 

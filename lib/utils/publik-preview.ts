@@ -37,9 +37,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * reference the server has no bundle directory to resolve against, so it
  * degrades to a placeholder rather than failing.
  */
+/**
+ * A screenshot held in arkaik's private bucket: its URL is the deployment's
+ * authenticated asset route, which an anonymous reader of a Publik snapshot
+ * can never pass (docs/superpowers/specs/2026-12-19-hosted-screenshot-storage-design.md).
+ * Matched on any origin, since an exported bundle keeps the uploader's host.
+ */
+const PRIVATE_ASSET_PATH = /^[a-z][a-z0-9+.-]*:\/\/[^/]+\/api\/graph\/projects\/[^/]+\/assets\/[0-9a-f]{64}\.(png|jpg|webp|gif)$/i;
+
 function resolveAssetValue(value: unknown): PreviewAssetResolution {
   if (typeof value !== "string" || value.length === 0) return { kind: "none" };
   if (value.startsWith("data:")) return { kind: "image", src: value };
+  if (PRIVATE_ASSET_PATH.test(value)) return { kind: "placeholder" };
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return { kind: "image", src: value };
   return { kind: "placeholder" };
 }

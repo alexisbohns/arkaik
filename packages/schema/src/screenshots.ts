@@ -152,3 +152,46 @@ export function reduceScreenshotSlots(ordered: readonly JournalEvent[]): Map<str
   }
   return slots;
 }
+
+// ---------------------------------------------------------------------------
+// Upload sniffing (hosted storage, docs/superpowers/specs/2026-12-19-hosted-screenshot-storage-design.md)
+// ---------------------------------------------------------------------------
+
+/** The largest image the hosted upload route accepts: under Vercel's 4.5 MB body limit. */
+export const MAX_SCREENSHOT_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+export type ScreenshotImageExt = "png" | "jpg" | "webp" | "gif";
+
+const IMAGE_CONTENT_TYPES: Record<ScreenshotImageExt, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+};
+
+function bytesStartWith(bytes: Uint8Array, prefix: readonly number[], at = 0): boolean {
+  if (bytes.length < at + prefix.length) return false;
+  return prefix.every((b, i) => bytes[at + i] === b);
+}
+
+const asciiBytes = (s: string): number[] => [...s].map((c) => c.charCodeAt(0));
+
+/**
+ * The image type the bytes themselves declare — PNG, JPEG, WebP or GIF — or
+ * null for anything else, SVG included (it can carry script). The one check
+ * the upload route enforces and the MCP server and CLI run on a local file
+ * before its bytes leave the machine.
+ */
+export function sniffScreenshotImage(bytes: Uint8Array): { ext: ScreenshotImageExt; contentType: string } | null {
+  let ext: ScreenshotImageExt | null = null;
+  if (bytesStartWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ext = "png";
+  else if (bytesStartWith(bytes, [0xff, 0xd8, 0xff])) ext = "jpg";
+  else if (bytesStartWith(bytes, asciiBytes("RIFF")) && bytesStartWith(bytes, asciiBytes("WEBP"), 8)) ext = "webp";
+  else if (bytesStartWith(bytes, asciiBytes("GIF87a")) || bytesStartWith(bytes, asciiBytes("GIF89a"))) ext = "gif";
+  return ext === null ? null : { ext, contentType: IMAGE_CONTENT_TYPES[ext] };
+}
+
+/** The content type of an image extension the upload route stores under. */
+export function screenshotImageContentType(ext: ScreenshotImageExt): string {
+  return IMAGE_CONTENT_TYPES[ext];
+}

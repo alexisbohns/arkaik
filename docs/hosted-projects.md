@@ -237,8 +237,31 @@ jobs:
 ```
 
 Which test feeds which node is your naming convention — a test whose name
-carries the `AC-…` or `V-…` id is the simplest — and the bytes stay with you:
-arkaik stores URLs, not images.
+carries the `AC-…` or `V-…` id is the simplest. The bytes can stay with you
+(any `https` URL works), or live in arkaik's own storage, below.
+
+### Storing the images in arkaik
+
+A hosted deployment with a bucket configured keeps the images too, and keeps
+them **private**: the bucket is never public, no object is ever made public,
+and there is no presigned link. Each image is served by one arkaik URL that
+answers only to someone who can read the project — its owners, the people it
+is shared with, or a token with `graph:read`. Anyone else, the link included,
+gets a 404. Public links (`/p/…`) show a placeholder in their place.
+
+Upload first, then record the URL you get back:
+
+```bash
+curl -sS --fail-with-body -X POST "$ARKAIK_URL/api/graph/projects/$PROJECT_ID/assets" \
+  -H "Authorization: Bearer $ARKAIK_SCREENSHOT_TOKEN" \
+  --data-binary @home-ios.png
+# → 201 {"id":"<sha256>.png","url":"https://arkaik.app/api/graph/projects/prj_…/assets/<sha256>.png","bytes":48213,"content_type":"image/png"}
+```
+
+The body is the raw image: PNG, JPEG, WebP or GIF, up to 4 MB, its type read
+from the bytes themselves (SVG is refused). The same image uploaded twice is
+the same URL. It takes the same scopes as the door (`screenshot:append` or
+`graph:write`) and only an owner can upload.
 
 ## 2. Get a hosted project
 

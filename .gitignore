@@ -28,6 +28,7 @@
 /tests/services/.test-build-graph/
 /tests/services/.test-build-live/
 /tests/services/.test-build-screenshots/
+/tests/services/.test-build-assets/
 /tests/services/.test-build-graph-etag/
 /tests/services/.test-build-github/
 /tests/services/.test-build-pr-plan/
@@ -61,6 +62,7 @@
 /tests/app/.test-build-screen-inspector/
 /tests/app/.test-build-arkademy/
 /tests/app/.test-build-value-order/
+/tests/app/.test-build-publik-preview/
 /kits/stones/tests/.test-build-*/
 /packages/cli/.test-build/
 # transient CJS build emitted by the bootstrap-lib direct-require tests
