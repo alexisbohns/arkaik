@@ -2,7 +2,7 @@
  * `arkaik shot [--manifest <file>] [--commit <sha>] [--order <n>] [--remote <url>] [--bundle <path>] [--dry-run] [node_id platform value]`
  *
  * Record screenshots (spec 2026-11-01). Entries come from `--manifest`, a
- * JSON array of `{ node_id, platform, url, detail? }`, and/or one positional
+ * JSON array of `{ node_id, platform, url | file, detail? }`, and/or one positional
  * triple. Two modes, chosen by the repo:
  *
  *  - **hosted** (docs/arkaik/arkaik.json present): post the entries to
@@ -10,7 +10,10 @@
  *    chunked by 100. `--commit` and `--order` are required — the door records
  *    CI shots only, and a CI shot without provenance is worthless. A refusal
  *    or any non-2xx is exit 1; skips (`stale_order`, `unchanged`) are
- *    reported and exit 0.
+ *    reported and exit 0. An entry with a `file` (a path resolved against the
+ *    manifest's directory), or a positional value naming a local file, is
+ *    uploaded first to `POST …/assets` — the project's private storage (spec
+ *    2026-12-19) — and recorded by the authenticated URL it answers.
  *  - **Kommit** (no link): dual-write the local bundle through `applyOps`
  *    (`record_screenshot` op) and append the derived events to the journal
  *    sidecar — exactly what the skill does by hand. With `--commit` the shot
@@ -20,12 +23,14 @@
  * from $ARKAIK_TOKEN, never from a file.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import {
+  MAX_SCREENSHOT_UPLOAD_BYTES,
   PLATFORM_IDS,
   applyOps,
+  sniffScreenshotImage,
   isPlatformId,
   serializeBundle,
   toJournalEvents,
@@ -56,7 +61,9 @@ Usage:
   arkaik shot <node_id> <platform> <value> [--commit <sha> --order <n>]
 
 Options:
-  --manifest <file>   JSON array of { node_id, platform, url, detail? }.
+  --manifest <file>   JSON array of { node_id, platform, url | file, detail? }. Hosted only:
+                      a file (relative to the manifest) is uploaded to the project's private
+                      storage first, and so is a positional value naming a local file.
   --commit <sha>      The commit the shots were rendered from. Required when hosted.
   --order <n>         The commit's height on the default branch (git rev-list --count). Required with --commit.
   --remote <url>      Hosted only: the instance origin. Default: $ARKAIK_URL, else the link file's remote, else ${DEFAULT_BASE_URL}
@@ -86,7 +93,10 @@ export interface RunShotResult {
 interface ManifestEntry {
   node_id: string;
   platform: PlatformId;
+  /** The slot value, or — for a `file` entry — the uploaded asset's URL once runHosted has uploaded it. */
   url: string;
+  /** Hosted only: an absolute path to upload before recording. */
+  file?: string;
   detail?: string;
 }
 
@@ -117,16 +127,25 @@ function readManifest(file: string): ManifestEntry[] | { error: string } {
   } catch (e) {
     return { error: `Could not read ${file}: ${(e as Error).message}` };
   }
-  if (!Array.isArray(parsed)) return { error: `${file} must be a JSON array of { node_id, platform, url, detail? }` };
+  if (!Array.isArray(parsed)) return { error: `${file} must be a JSON array of { node_id, platform, url | file, detail? }` };
   const entries: ManifestEntry[] = [];
   for (const [i, raw] of parsed.entries()) {
     if (typeof raw !== "object" || raw === null) return { error: `${file}[${i}] must be an object` };
     const r = raw as Record<string, unknown>;
     if (typeof r.node_id !== "string" || r.node_id === "") return { error: `${file}[${i}].node_id must be a non-empty string` };
     if (typeof r.platform !== "string" || !isPlatformId(r.platform)) return { error: `${file}[${i}].platform must be one of: ${PLATFORM_IDS.join(", ")}` };
-    if (typeof r.url !== "string" || r.url === "") return { error: `${file}[${i}].url must be a non-empty string` };
+    const hasUrl = r.url !== undefined;
+    const hasFile = r.file !== undefined;
+    if (hasUrl === hasFile) return { error: `${file}[${i}] needs exactly one of url or file` };
+    if (hasUrl && (typeof r.url !== "string" || r.url === "")) return { error: `${file}[${i}].url must be a non-empty string` };
+    if (hasFile && (typeof r.file !== "string" || r.file === "")) return { error: `${file}[${i}].file must be a non-empty string` };
     if (r.detail !== undefined && typeof r.detail !== "string") return { error: `${file}[${i}].detail must be a string` };
-    entries.push({ node_id: r.node_id, platform: r.platform, url: r.url, ...(typeof r.detail === "string" && r.detail !== "" ? { detail: r.detail } : {}) });
+    const detail = typeof r.detail === "string" && r.detail !== "" ? { detail: r.detail } : {};
+    entries.push(
+      hasFile
+        ? { node_id: r.node_id, platform: r.platform, url: "", file: resolve(dirname(file), r.file as string), ...detail }
+        : { node_id: r.node_id, platform: r.platform, url: r.url as string, ...detail },
+    );
   }
   return entries;
 }
@@ -208,6 +227,7 @@ export async function runShot(argv: string[], options: RunShotOptions = {}): Pro
   }
   // The door and `decideScreenshot` refuse these too; refusing here names the value before any request or write.
   for (const e of entries) {
+    if (e.file !== undefined) continue;
     const scheme = schemeOf(e.url);
     if (scheme !== undefined && scheme !== "https:" && scheme !== "data:") {
       errorLog(`"${e.url}": screenshot values must be https:// URLs, image data URIs, or paths relative to the bundle (got ${scheme})`);
@@ -217,6 +237,12 @@ export async function runShot(argv: string[], options: RunShotOptions = {}): Pro
 
   const linkPath = join(cwd, LINK_FILE);
   if (existsSync(linkPath)) {
+    // Hosted cannot resolve a relative path, so a positional value naming a local file is an upload.
+    if (positional.length === 3) {
+      const last = entries[entries.length - 1];
+      const local = resolve(cwd, last.url);
+      if (schemeOf(last.url) === undefined && isFile(local)) entries[entries.length - 1] = { ...last, url: "", file: local };
+    }
     return runHosted({ entries, commit, order, dryRun, linkPath, argv, env, doFetch, log, errorLog });
   }
   return runKommit({ entries, commit, order, dryRun, cwd, argv, log, errorLog });
@@ -254,11 +280,22 @@ async function runHosted(input: HostedInput): Promise<RunShotResult> {
     return { ok: false };
   }
   const baseUrl = (flagValue(argv, "--remote") ?? env.ARKAIK_URL ?? link.remote ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
-  const doorEntries = entries.map((e) => ({ node_id: e.node_id, platform: e.platform, url: e.url, commit, order, ...(e.detail !== undefined ? { detail: e.detail } : {}) }));
+  // Every file is read and checked before anything is sent: a wrong path must
+  // not ship a private file to the remote just so the server can refuse it.
+  const fileBytes = new Map<string, Uint8Array>();
+  for (const e of entries) {
+    if (e.file === undefined || fileBytes.has(e.file)) continue;
+    const problem = checkUploadFile(e.file);
+    if (typeof problem === "string") {
+      errorLog(`${e.node_id}@${e.platform}: ${problem}`);
+      return { ok: false };
+    }
+    fileBytes.set(e.file, problem);
+  }
 
   if (dryRun) {
-    log(`Would record ${doorEntries.length} screenshot(s) on ${projectId} (${baseUrl}) from ${commit} (order ${order}):`);
-    for (const e of doorEntries) log(`  ${e.node_id}@${e.platform} ← ${e.url}`);
+    log(`Would record ${entries.length} screenshot(s) on ${projectId} (${baseUrl}) from ${commit} (order ${order}):`);
+    for (const e of entries) log(`  ${e.node_id}@${e.platform} ← ${e.file !== undefined ? `upload ${e.file}` : e.url}`);
     return { ok: true };
   }
 
@@ -267,6 +304,11 @@ async function runHosted(input: HostedInput): Promise<RunShotResult> {
     errorLog(`ARKAIK_TOKEN is not set. Create a screenshot:append token at ${baseUrl}/settings/tokens and export it.`);
     return { ok: false };
   }
+
+  const uploaded = await uploadFiles({ entries, fileBytes, baseUrl, projectId, token, doFetch, log, errorLog });
+  if (!uploaded) return { ok: false };
+
+  const doorEntries = entries.map((e) => ({ node_id: e.node_id, platform: e.platform, url: e.url, commit, order, ...(e.detail !== undefined ? { detail: e.detail } : {}) }));
 
   for (let start = 0; start < doorEntries.length; start += MAX_ENTRIES_PER_REQUEST) {
     const chunk = doorEntries.slice(start, start + MAX_ENTRIES_PER_REQUEST);
@@ -304,6 +346,80 @@ async function runHosted(input: HostedInput): Promise<RunShotResult> {
   return { ok: true };
 }
 
+function isFile(p: string): boolean {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The file's bytes when it is an image the upload route accepts, else why not. */
+function checkUploadFile(file: string): Uint8Array | string {
+  let size: number;
+  try {
+    const info = statSync(file);
+    if (!info.isFile()) return `${file} is not a file.`;
+    size = info.size;
+  } catch {
+    return `${file} does not exist.`;
+  }
+  if (size > MAX_SCREENSHOT_UPLOAD_BYTES) return `${file} is ${size} bytes; a screenshot may be at most ${MAX_SCREENSHOT_UPLOAD_BYTES} (4 MB).`;
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(readFileSync(file));
+  } catch (err) {
+    return `Could not read ${file}: ${(err as Error).message}`;
+  }
+  if (sniffScreenshotImage(bytes) === null) return `${file} is not a PNG, JPEG, WebP or GIF image; nothing was uploaded.`;
+  return bytes;
+}
+
+/**
+ * Upload every `file` entry to the project's private storage and replace it by
+ * the URL the server answers. One request per distinct file; the server is
+ * content-addressed, so a re-run re-uploads the same object harmlessly.
+ */
+async function uploadFiles(input: {
+  entries: ManifestEntry[];
+  fileBytes: ReadonlyMap<string, Uint8Array>;
+  baseUrl: string;
+  projectId: string;
+  token: string;
+  doFetch: typeof fetch;
+  log: (m: string) => void;
+  errorLog: (m: string) => void;
+}): Promise<boolean> {
+  const { entries, fileBytes, baseUrl, projectId, token, doFetch, log, errorLog } = input;
+  const urls = new Map<string, string>();
+  for (const e of entries) {
+    if (e.file === undefined) continue;
+    const known = urls.get(e.file);
+    if (known !== undefined) { e.url = known; continue; }
+    let res: Response;
+    try {
+      res = await doFetch(`${baseUrl}/api/graph/projects/${encodeURIComponent(projectId)}/assets`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" },
+        body: fileBytes.get(e.file) as Uint8Array<ArrayBuffer>,
+      });
+    } catch (err) {
+      errorLog(`Could not reach ${baseUrl}: ${(err as Error).message}`);
+      return false;
+    }
+    let body: { url?: string; error?: string; message?: string } = {};
+    try { body = (await res.json()) as typeof body; } catch { /* a non-JSON error body */ }
+    if (!res.ok || typeof body.url !== "string") {
+      errorLog(`upload of ${e.file} failed: ${describeFailure(res.status, baseUrl, body)}`);
+      return false;
+    }
+    log(`uploaded: ${e.file} → ${body.url}`);
+    urls.set(e.file, body.url);
+    e.url = body.url;
+  }
+  return true;
+}
+
 interface KommitInput {
   entries: ManifestEntry[];
   commit: string | undefined;
@@ -324,6 +440,11 @@ function formOf(value: string): "url" | "data" | "path" {
 
 function runKommit(input: KommitInput): RunShotResult {
   const { entries, commit, order, dryRun, cwd, argv, log, errorLog } = input;
+  const withFile = entries.find((e) => e.file !== undefined);
+  if (withFile) {
+    errorLog(`${withFile.node_id}@${withFile.platform}: a file is uploaded to a hosted project only. In a repo, give the image's path relative to the bundle as the url.`);
+    return { ok: false };
+  }
   const bundlePath = resolve(cwd, flagValue(argv, "--bundle") ?? DEFAULT_BUNDLE_PATH);
   let bundle: Record<string, unknown>;
   try {

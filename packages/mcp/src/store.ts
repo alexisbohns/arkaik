@@ -120,6 +120,22 @@ export interface Store {
    * with the refusal's reasons.
    */
   appendWeighingEvents?(inputs: readonly WeighingEventInput[]): Promise<JournalEvent[]>;
+  /**
+   * Hosted-only: upload an image into the project's private bucket via
+   * `POST …/assets` (docs/superpowers/specs/2026-12-19-hosted-screenshot-storage-design.md)
+   * and resolve to the asset's authenticated URL — the value a
+   * `record_screenshot` op then carries as `form: url`. `undefined` on the file
+   * store: in a repo a screenshot is a relative path next to the bundle.
+   */
+  uploadAsset?(bytes: Uint8Array): Promise<UploadedAsset>;
+}
+
+/** What `POST …/assets` answers: the content-addressed id and the URL to record. */
+export interface UploadedAsset {
+  id: string;
+  url: string;
+  bytes: number;
+  content_type: string;
 }
 
 /**

@@ -261,7 +261,9 @@ curl -sS --fail-with-body -X POST "$ARKAIK_URL/api/graph/projects/$PROJECT_ID/as
 The body is the raw image: PNG, JPEG, WebP or GIF, up to 4 MB, its type read
 from the bytes themselves (SVG is refused). The same image uploaded twice is
 the same URL. It takes the same scopes as the door (`screenshot:append` or
-`graph:write`) and only an owner can upload.
+`graph:write`) and only an owner can upload. The MCP server's
+`upload_screenshot` and `record_screenshot { file }`, and `arkaik shot` with
+a `file` in the manifest, do the upload for you.
 
 ## 2. Get a hosted project
 

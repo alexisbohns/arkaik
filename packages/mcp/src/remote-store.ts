@@ -31,7 +31,7 @@ import {
   type WeighingEventInput,
 } from "@arkaik/schema";
 
-import type { HostedQualityInput, LoadedGraph, QualityEventRefusal, Store, WriteResult } from "./store";
+import type { HostedQualityInput, LoadedGraph, QualityEventRefusal, Store, UploadedAsset, WriteResult } from "./store";
 
 /** Events written through this store are attributed to the agent plane. */
 export const REMOTE_ACTOR = "arkaik-agent";
@@ -273,6 +273,20 @@ export function createRemoteStore(options: RemoteStoreOptions): Store {
     // posts — which is exactly why a dropped response is ambiguous and a
     // caller (`kritik_matrix record=true`) needs a retry path rather than a
     // guarantee that a refusal here means nothing was written.
+    // The body is the raw image, never JSON: the server decides its type from
+    // the bytes, so the declared content type is deliberately the neutral one.
+    async uploadAsset(bytes: Uint8Array): Promise<UploadedAsset> {
+      const body = await request<UploadedAsset>("/assets", {
+        method: "POST",
+        body: bytes as Uint8Array<ArrayBuffer>,
+        headers: { "content-type": "application/octet-stream" },
+      });
+      if (typeof body?.url !== "string" || typeof body?.id !== "string") {
+        throw new Error("The server answered the upload without an asset url — is this deployment older than hosted screenshot storage?");
+      }
+      return body;
+    },
+
     async appendQualityEvents(inputs: readonly HostedQualityInput[]): Promise<JournalEvent[]> {
       try {
         const result = await request<{ events: JournalEvent[] }>("/quality/events", {
