@@ -243,6 +243,9 @@ jobs:
       - name: Hosted asset tests (private bucket, authenticated reads)
         run: npm run test:assets
 
+      - name: Publik preview tests (private asset urls render as a placeholder)
+        run: npm run test:publik-preview
+
       - name: Screenshot staleness tests (derived from the journal, never stored)
         run: npm run test:screenshot-staleness
 

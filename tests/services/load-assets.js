@@ -8,6 +8,7 @@
 const fs = require("fs");
 const path = require("path");
 const ts = require("typescript");
+const { loadSchema, BUILD_DIR: SCHEMA_BUILD_DIR } = require("../schema/load-schema");
 
 const ROOT = path.join(__dirname, "..", "..");
 const BUILD_DIR = path.join(__dirname, ".test-build-assets");
@@ -27,11 +28,16 @@ function transpileTo(srcRel, outName, rewrites = []) {
 }
 
 function prepare() {
+  loadSchema();
+  const schemaIndex = path.join(SCHEMA_BUILD_DIR, "index.js");
   fs.rmSync(BUILD_DIR, { recursive: true, force: true });
   fs.mkdirSync(BUILD_DIR, { recursive: true });
   fs.writeFileSync(path.join(BUILD_DIR, "package.json"), JSON.stringify({ type: "commonjs" }));
   fs.writeFileSync(path.join(BUILD_DIR, "server-only-stub.js"), "module.exports = {};\n");
-  const assets = transpileTo("lib/services/assets/assets.ts", "assets.js", [["server-only", "./server-only-stub.js"]]);
+  const assets = transpileTo("lib/services/assets/assets.ts", "assets.js", [
+    ["server-only", "./server-only-stub.js"],
+    ["@arkaik/schema", schemaIndex],
+  ]);
   const bucket = transpileTo("lib/services/assets/bucket.ts", "bucket.js", [
     ["server-only", "./server-only-stub.js"],
     ["@/lib/services/assets/assets", "./assets.js"],

@@ -20,6 +20,18 @@ function check(name, cond, detail) {
 const schema = loadSchema();
 const { makeEvent, JOURNAL_EVENT_TYPES } = schema;
 
+// --- upload sniffing (hosted storage, spec 2026-12-19) ----------------
+// Shared by the server's upload route and the MCP/CLI, which check a local
+// file BEFORE its bytes leave the machine.
+{
+  const { sniffScreenshotImage, MAX_SCREENSHOT_UPLOAD_BYTES } = schema;
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
+  check("upload cap is 4 MB", MAX_SCREENSHOT_UPLOAD_BYTES === 4 * 1024 * 1024);
+  check("sniff reads a png", sniffScreenshotImage(png)?.ext === "png" && sniffScreenshotImage(png)?.contentType === "image/png");
+  check("sniff refuses text (a private key, a .env)", sniffScreenshotImage(Uint8Array.from(Buffer.from("-----BEGIN OPENSSH PRIVATE KEY-----"))) === null);
+  check("sniff refuses svg", sniffScreenshotImage(Uint8Array.from(Buffer.from("<svg/>"))) === null);
+}
+
 // --- event vocabulary -------------------------------------------------
 
 check("screenshot.recorded is in the known vocabulary", JOURNAL_EVENT_TYPES.includes("screenshot.recorded"));

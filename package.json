@@ -46,6 +46,7 @@
     "test:live": "node tests/services/live.test.js",
     "test:screenshot-door": "node tests/services/screenshots.test.js",
     "test:assets": "node tests/services/assets.test.js && node tests/services/assets-routes.test.js",
+    "test:publik-preview": "node tests/app/publik-preview.test.js",
     "test:screenshot-staleness": "node tests/app/screenshot-staleness.test.js",
     "test:arkademy-schema": "node tests/app/arkademy-schema.test.js",
     "test:arkademy-api": "node tests/services/arkademy-api.test.js",
