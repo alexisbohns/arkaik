@@ -7,6 +7,7 @@
 
 import {
   EDGE_TYPE_IDS,
+  MAX_SCREENSHOT_UPLOAD_BYTES,
   PLATFORM_IDS,
   SPECIES_IDS,
   STATUS_IDS,
@@ -42,8 +43,9 @@ import {
   type Project,
   type ReleaseTaggedEvent,
   type ValueId,
+  sniffScreenshotImage,
 } from "@arkaik/schema";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 
 import { ToolError, type ToolDefinition, type ToolHandler } from "./protocol";
 import { buildKritikCatalog } from "./kritik-tools";
@@ -184,11 +186,22 @@ async function uploadScreenshotFile(ctx: ToolContext, file: string): Promise<{ i
       "Uploading a screenshot works on hosted projects only. In a repo, commit the image next to the bundle and record it with form: path.",
     );
   }
+  // Checked here, before anything is sent: a mistyped or hostile path must not
+  // ship a private file to the remote just so the server can refuse it.
   let bytes: Uint8Array;
   try {
+    const info = await stat(file);
+    if (!info.isFile()) throw new ToolError(`${file} is not a file.`);
+    if (info.size > MAX_SCREENSHOT_UPLOAD_BYTES) {
+      throw new ToolError(`${file} is ${info.size} bytes; a screenshot may be at most ${MAX_SCREENSHOT_UPLOAD_BYTES} (4 MB).`);
+    }
     bytes = new Uint8Array(await readFile(file));
   } catch (error) {
+    if (error instanceof ToolError) throw error;
     throw new ToolError(`Cannot read ${file}: ${(error as Error).message}`);
+  }
+  if (sniffScreenshotImage(bytes) === null) {
+    throw new ToolError(`${file} is not a PNG, JPEG, WebP or GIF image; nothing was uploaded.`);
   }
   try {
     const uploaded = await ctx.store.uploadAsset(bytes);

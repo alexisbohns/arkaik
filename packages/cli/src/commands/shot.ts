@@ -23,12 +23,14 @@
  * from $ARKAIK_TOKEN, never from a file.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import {
+  MAX_SCREENSHOT_UPLOAD_BYTES,
   PLATFORM_IDS,
   applyOps,
+  sniffScreenshotImage,
   isPlatformId,
   serializeBundle,
   toJournalEvents,
@@ -239,7 +241,7 @@ export async function runShot(argv: string[], options: RunShotOptions = {}): Pro
     if (positional.length === 3) {
       const last = entries[entries.length - 1];
       const local = resolve(cwd, last.url);
-      if (schemeOf(last.url) === undefined && existsSync(local)) entries[entries.length - 1] = { ...last, url: "", file: local };
+      if (schemeOf(last.url) === undefined && isFile(local)) entries[entries.length - 1] = { ...last, url: "", file: local };
     }
     return runHosted({ entries, commit, order, dryRun, linkPath, argv, env, doFetch, log, errorLog });
   }
@@ -278,11 +280,17 @@ async function runHosted(input: HostedInput): Promise<RunShotResult> {
     return { ok: false };
   }
   const baseUrl = (flagValue(argv, "--remote") ?? env.ARKAIK_URL ?? link.remote ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+  // Every file is read and checked before anything is sent: a wrong path must
+  // not ship a private file to the remote just so the server can refuse it.
+  const fileBytes = new Map<string, Uint8Array>();
   for (const e of entries) {
-    if (e.file !== undefined && !existsSync(e.file)) {
-      errorLog(`${e.node_id}@${e.platform}: ${e.file} does not exist.`);
+    if (e.file === undefined || fileBytes.has(e.file)) continue;
+    const problem = checkUploadFile(e.file);
+    if (typeof problem === "string") {
+      errorLog(`${e.node_id}@${e.platform}: ${problem}`);
       return { ok: false };
     }
+    fileBytes.set(e.file, problem);
   }
 
   if (dryRun) {
@@ -297,7 +305,7 @@ async function runHosted(input: HostedInput): Promise<RunShotResult> {
     return { ok: false };
   }
 
-  const uploaded = await uploadFiles({ entries, baseUrl, projectId, token, doFetch, log, errorLog });
+  const uploaded = await uploadFiles({ entries, fileBytes, baseUrl, projectId, token, doFetch, log, errorLog });
   if (!uploaded) return { ok: false };
 
   const doorEntries = entries.map((e) => ({ node_id: e.node_id, platform: e.platform, url: e.url, commit, order, ...(e.detail !== undefined ? { detail: e.detail } : {}) }));
@@ -338,6 +346,35 @@ async function runHosted(input: HostedInput): Promise<RunShotResult> {
   return { ok: true };
 }
 
+function isFile(p: string): boolean {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The file's bytes when it is an image the upload route accepts, else why not. */
+function checkUploadFile(file: string): Uint8Array | string {
+  let size: number;
+  try {
+    const info = statSync(file);
+    if (!info.isFile()) return `${file} is not a file.`;
+    size = info.size;
+  } catch {
+    return `${file} does not exist.`;
+  }
+  if (size > MAX_SCREENSHOT_UPLOAD_BYTES) return `${file} is ${size} bytes; a screenshot may be at most ${MAX_SCREENSHOT_UPLOAD_BYTES} (4 MB).`;
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(readFileSync(file));
+  } catch (err) {
+    return `Could not read ${file}: ${(err as Error).message}`;
+  }
+  if (sniffScreenshotImage(bytes) === null) return `${file} is not a PNG, JPEG, WebP or GIF image; nothing was uploaded.`;
+  return bytes;
+}
+
 /**
  * Upload every `file` entry to the project's private storage and replace it by
  * the URL the server answers. One request per distinct file; the server is
@@ -345,6 +382,7 @@ async function runHosted(input: HostedInput): Promise<RunShotResult> {
  */
 async function uploadFiles(input: {
   entries: ManifestEntry[];
+  fileBytes: ReadonlyMap<string, Uint8Array>;
   baseUrl: string;
   projectId: string;
   token: string;
@@ -352,7 +390,7 @@ async function uploadFiles(input: {
   log: (m: string) => void;
   errorLog: (m: string) => void;
 }): Promise<boolean> {
-  const { entries, baseUrl, projectId, token, doFetch, log, errorLog } = input;
+  const { entries, fileBytes, baseUrl, projectId, token, doFetch, log, errorLog } = input;
   const urls = new Map<string, string>();
   for (const e of entries) {
     if (e.file === undefined) continue;
@@ -363,7 +401,7 @@ async function uploadFiles(input: {
       res = await doFetch(`${baseUrl}/api/graph/projects/${encodeURIComponent(projectId)}/assets`, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" },
-        body: new Uint8Array(readFileSync(e.file)),
+        body: fileBytes.get(e.file) as Uint8Array<ArrayBuffer>,
       });
     } catch (err) {
       errorLog(`Could not reach ${baseUrl}: ${(err as Error).message}`);

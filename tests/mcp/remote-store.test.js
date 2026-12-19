@@ -816,6 +816,22 @@ async function main() {
     const missing = await rpc(remoteEnv, [], [initialize, call(44, "upload_screenshot", { file: path.join(tmp, "nope.png") })]);
     check("a missing file is a tool error", isError(missing.responses, 44));
 
+    const secretPath = path.join(tmp, "id_rsa");
+    fs.writeFileSync(secretPath, "-----BEGIN OPENSSH PRIVATE KEY-----\nnot really\n");
+    state.uploads.length = 0;
+    const notImage = await rpc(remoteEnv, [], [initialize, call(46, "upload_screenshot", { file: secretPath })]);
+    check("a file that is not an image is refused locally, and never sent", isError(notImage.responses, 46) && state.uploads.length === 0);
+
+    const bigPath = path.join(tmp, "big.png");
+    const big = Buffer.alloc(4 * 1024 * 1024 + 1);
+    png.copy(big);
+    fs.writeFileSync(bigPath, big);
+    const tooBig = await rpc(remoteEnv, [], [initialize, call(47, "upload_screenshot", { file: bigPath })]);
+    check("a file over 4 MB is refused locally, and never sent", isError(tooBig.responses, 47) && state.uploads.length === 0);
+
+    const dirUpload = await rpc(remoteEnv, [], [initialize, call(48, "upload_screenshot", { file: tmp })]);
+    check("a directory is refused locally", isError(dirUpload.responses, 48) && state.uploads.length === 0);
+
     const repoUpload = await rpc({}, ["--bundle", bundlePath], [initialize, call(45, "upload_screenshot", { file: pngPath })]);
     const repoText = repoUpload.responses.find((r) => r.id === 45)?.result?.content?.[0]?.text ?? "";
     check("upload_screenshot refuses in repo mode", isError(repoUpload.responses, 45) && /hosted/i.test(repoText), repoText);

@@ -177,6 +177,26 @@ async function main() {
     rmSync(dir, { recursive: true, force: true });
   }
 
+  {
+    const dir = linkedDir();
+    writeFileSync(path.join(dir, ".env"), "SECRET=1\n");
+    writeFileSync(path.join(dir, "shots.json"), JSON.stringify([{ node_id: "V-home", platform: "web", file: ".env" }]));
+    const http = makeMockHttpClient(uploadThenDoor());
+    const out = [];
+    const result = await runShot(["--manifest", "shots.json", "--commit", "abc1234", "--order", "5"], { cwd: dir, env: { ARKAIK_TOKEN: "t" }, httpClient: http, log: (m) => out.push(m), errorLog: (m) => out.push(m) });
+    check("hosted file: a file that is not an image is refused before any request", result.ok === false && http.calls.length === 0 && out.some((m) => /not a PNG, JPEG, WebP or GIF/.test(m)), () => out.join("\n"));
+    rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    const dir = linkedDir();
+    mkdirSync(path.join(dir, "shots"), { recursive: true });
+    const http = makeMockHttpClient(uploadThenDoor());
+    const out = [];
+    await runShot(["V-home", "web", "shots", "--commit", "abc1234", "--order", "5"], { cwd: dir, env: { ARKAIK_TOKEN: "t" }, httpClient: http, log: (m) => out.push(m), errorLog: (m) => out.push(m) });
+    check("hosted file: a positional directory is not an upload, it goes to the door as a value", !http.calls.some((c) => /\/assets$/.test(c.url)) && http.calls.some((c) => /\/screenshots$/.test(c.url)), () => JSON.stringify(http.calls.map((c) => c.url)));
+    rmSync(dir, { recursive: true, force: true });
+  }
+
   // --- Kommit ---------------------------------------------------------------------
   {
     const dir = mkdtempSync(path.join(tmpdir(), "arkaik-shot-kommit-"));
