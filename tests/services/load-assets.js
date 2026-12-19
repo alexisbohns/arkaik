@@ -45,3 +45,67 @@ function loadAssets() {
 }
 
 module.exports = { loadAssets, prepare, transpileTo, BUILD_DIR };
+
+/**
+ * Loads both asset route handlers with the outside world stubbed: the caller
+ * (`@/lib/services/auth`), the database switch (`@/lib/services/db`) and
+ * `projectAccess` (`@/lib/services/graph/store`) are controllable stubs; the
+ * real access helpers and write guard run. The bucket is replaced by
+ * reassigning `bucketModule.getAssetBucket` (CommonJS exports are mutable and
+ * the transpiled routes call through the module object).
+ */
+function loadAssetRoutes() {
+  const files = prepare();
+  const write = (name, text) => fs.writeFileSync(path.join(BUILD_DIR, name), text);
+  write(
+    "auth-stub.js",
+    "const state = { caller: null };\n" +
+      "module.exports = {\n" +
+      "  __state: state,\n" +
+      "  getCaller: async () => state.caller,\n" +
+      "  hasScope: (caller, scope) => caller.scopes.includes(scope),\n" +
+      "};\n",
+  );
+  write(
+    "db-stub.js",
+    "const state = { configured: true };\n" +
+      "module.exports = {\n" +
+      "  __state: state,\n" +
+      "  servicesConfigured: () => state.configured,\n" +
+      "  servicesUnavailable: (s) => Response.json({ error: 'services_unavailable', message: s }, { status: 503 }),\n" +
+      "};\n",
+  );
+  write(
+    "store-stub.js",
+    "const state = { access: {} };\n" +
+      "module.exports = {\n" +
+      "  __state: state,\n" +
+      "  projectAccess: async (projectId) => state.access[projectId] ?? null,\n" +
+      "};\n",
+  );
+  const COMMON = [
+    ["server-only", "./server-only-stub.js"],
+    ["@/lib/services/auth", "./auth-stub.js"],
+    ["@/lib/services/db", "./db-stub.js"],
+    ["@/lib/services/graph/store", "./store-stub.js"],
+    ["@/lib/services/graph/access", "./access.js"],
+    ["@/lib/services/graph/write-guard", "./write-guard.js"],
+    ["@/lib/services/assets/assets", "./assets.js"],
+    ["@/lib/services/assets/bucket", "./bucket.js"],
+  ];
+  transpileTo("lib/services/graph/access.ts", "access.js", COMMON);
+  transpileTo("lib/services/graph/write-guard.ts", "write-guard.js", COMMON);
+  const upload = transpileTo("app/api/graph/projects/[projectId]/assets/route.ts", "route-upload.js", COMMON);
+  const read = transpileTo("app/api/graph/projects/[projectId]/assets/[assetId]/route.ts", "route-read.js", COMMON);
+  return {
+    upload: require(upload),
+    read: require(read),
+    assets: require(files.assets),
+    bucketModule: require(files.bucket),
+    auth: require(path.join(BUILD_DIR, "auth-stub.js")).__state,
+    db: require(path.join(BUILD_DIR, "db-stub.js")).__state,
+    store: require(path.join(BUILD_DIR, "store-stub.js")).__state,
+  };
+}
+
+module.exports.loadAssetRoutes = loadAssetRoutes;

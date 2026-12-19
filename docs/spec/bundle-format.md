@@ -260,7 +260,7 @@ Anywhere the format carries an asset (today: `metadata.platformScreenshots`, a p
 | Form | Detection | Where the bytes live | Intended mode |
 |---|---|---|---|
 | Relative path | No URI scheme, no leading `/` | Resolved against the bundle file's directory (e.g. `assets/web/home.png` next to `docs/arkaik/bundle.json`) | Kommit (repo-hosted) |
-| Absolute URL | `https://` | Figma, arkaik bucket, user-owned Supabase bucket | Hosted modes |
+| Absolute URL | `https://` | Figma, the arkaik bucket (private: the URL is the deployment's authenticated asset route, [services.md](services.md) § Hosted assets), user-owned Supabase bucket | Hosted modes |
 | Data URI | `data:` | Inline in the bundle | Lokal / legacy only — discouraged; subject to import size caps |
 
 Consumers that cannot resolve a form (the hosted app receiving a relative path, for instance) MUST degrade to a placeholder, never fail the import. `arkaik pack` converts between forms (inline or upload) when producing a self-contained interchange file. Journal events MUST NOT embed asset payloads.

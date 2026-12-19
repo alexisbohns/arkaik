@@ -251,6 +251,19 @@ Rules:
 - **A projection carries the whole journal's validator.** One aggregate per project rather than one per projection: an append of a type a projection does not carry still invalidates it. A superfluous `200` is cheap; a missed one would leave a page rendering history that no longer exists.
 - **A `304` is never an existence oracle.** The validator statement is scoped exactly like the body load, so another owner gets `404` whatever it sends, `*` included.
 
+### Hosted assets (screenshots)
+
+Spec: [2026-12-19 hosted screenshot storage](../superpowers/specs/2026-12-19-hosted-screenshot-storage-design.md). Optional: without `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` and `BUCKET_NAME` both routes answer `503 { error: "assets_unavailable" }` and nothing else changes.
+
+| Endpoint | Auth | Behavior |
+|---|---|---|
+| `POST /api/graph/projects/{id}/assets` | `graph:write` or `screenshot:append`; owners only (a reader gets `403 read_only`, anyone else `404`) | Raw image body, ≤ 4 MB (`413`). Type from magic bytes: PNG, JPEG, WebP, GIF, else `415`. Stored private at `projects/{id}/{sha256}.{ext}`. `201 { id, url, bytes, content_type }`; `url` is the read route below on the request's origin. Bucket failure `502` |
+| `GET /api/graph/projects/{id}/assets/{sha256}.{ext}` | `graph:read`; owner or share reader | Streams the object. `Cache-Control: private, max-age=31536000, immutable`, `ETag: "<sha256>"` (a match is a `304` without asking the bucket), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'`. Content type from the id, never the bucket. Stranger, malformed id and missing object are the same `404` |
+
+- **No URL that works on its own.** No presigned GET, no public ACL: the bucket (OVH Object Storage in production, any S3 API works) is only ever reached with the server's credentials. Requests are SigV4-signed with `aws4fetch` against `URL_PREFIX` (the bucket's virtual-hosted base) or, without it, path-style `S3_ENDPOINT/BUCKET_NAME`.
+- **Publik snapshots do not carry these images.** An anonymous reader of `/p/…` cannot pass the read route, so the preview shows its placeholder. If public links ever need screens, they get a copy owned by the snapshot, never the original object made public.
+- **Objects are never deleted.** Content addressing makes an upload idempotent and lets journal history keep pointing at old shots. No per-project quota yet.
+
 ## Pollen Feed
 
 `GET /api/graph/projects/{projectId}/pollen?after=<id>&limit=<n>` — the

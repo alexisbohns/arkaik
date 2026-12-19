@@ -19,7 +19,7 @@ export interface AssetConfig {
 }
 
 export interface AssetBucket {
-  put(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
+  put(key: string, bytes: Uint8Array<ArrayBuffer>, contentType: string): Promise<void>;
   /** The bucket's response for the object, or null when it does not exist. Throws on any other failure. */
   get(key: string): Promise<Response | null>;
 }
