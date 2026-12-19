@@ -121,8 +121,8 @@ async function main() {
   const listed = await request("tools/list");
   const toolNames = (listed.result?.tools ?? []).map((tool) => tool.name);
   // 16 graph tools + 14 kritik_* + 3 weighing + 2 qualification + 2 decision (docs/spec/mcp.md § Tool Catalog).
-  check("tools/list exposes the 37-tool catalog", toolNames.length === 37, toolNames.join(", "));
-  for (const name of ["list_nodes", "get_node", "create_node", "update_node", "add_edge", "validate_bundle", "get_map", "record_screenshot", "remove_screenshot"]) {
+  check("tools/list exposes the 38-tool catalog", toolNames.length === 38, toolNames.join(", "));
+  for (const name of ["list_nodes", "get_node", "create_node", "update_node", "add_edge", "validate_bundle", "get_map", "upload_screenshot", "record_screenshot", "remove_screenshot"]) {
     check(`catalog includes ${name}`, toolNames.includes(name));
   }
   for (const name of ["kritik_matrix", "kritik_score", "kritik_open_finding", "kritik_resolve_finding"]) {

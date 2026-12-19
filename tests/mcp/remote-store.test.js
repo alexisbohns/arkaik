@@ -171,6 +171,18 @@ function startStubServer(state) {
       });
       return undefined;
     }
+    if (req.url === `/api/graph/projects/${PROJECT_ID}/assets` && req.method === "POST") {
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        const bytes = Buffer.concat(chunks);
+        state.uploads.push({ bytes, contentType: req.headers["content-type"] });
+        if (state.refuseUpload) return json(state.refuseUpload, { error: "unsupported_media_type", message: "The body must be a PNG, JPEG, WebP or GIF image." });
+        const id = `${"a".repeat(64)}.png`;
+        return json(201, { id, url: `https://arkaik.test/api/graph/projects/${PROJECT_ID}/assets/${id}`, bytes: bytes.length, content_type: "image/png" });
+      });
+      return undefined;
+    }
     return json(404, { error: "not_found" });
   });
   return server;
@@ -224,6 +236,8 @@ async function main() {
     receivedJournalBodies: [],
     notModified: 0,
     refuseNext: false,
+    uploads: [],
+    refuseUpload: 0,
   };
   const server = startStubServer(state);
   await new Promise((r) => server.listen(0, r));
@@ -751,6 +765,60 @@ async function main() {
       JSON.stringify({ notModified: state.notModified, nodes: changed.nodes.map((n) => n.id) }),
     );
     state.version = undefined;
+
+    // --- Screenshot uploads (hosted storage, spec 2026-12-19) ---------------
+    // Upload first, get the authenticated URL, then record it: the agent's
+    // story. The bytes go raw to POST …/assets; the record is the ordinary
+    // record_screenshot op carrying that URL.
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 9, 9]);
+    const pngPath = path.join(tmp, "home.png");
+    fs.writeFileSync(pngPath, png);
+
+    state.uploads.length = 0;
+    const uploaded = await rpc(remoteEnv, [], [initialize, call(40, "upload_screenshot", { file: pngPath })]);
+    const uploadBody = resultText(uploaded.responses, 40);
+    check(
+      "upload_screenshot posts the file's bytes to the assets route",
+      state.uploads.length === 1 && state.uploads[0].bytes.equals(png) && state.uploads[0].contentType === "application/octet-stream",
+      JSON.stringify(state.requests.slice(-3)),
+    );
+    check(
+      "upload_screenshot answers the authenticated url",
+      uploadBody?.url === `https://arkaik.test/api/graph/projects/${PROJECT_ID}/assets/${"a".repeat(64)}.png` && uploadBody?.id === `${"a".repeat(64)}.png`,
+      JSON.stringify(uploaded.responses.find((r) => r.id === 40)),
+    );
+
+    state.uploads.length = 0;
+    state.receivedOps.length = 0;
+    const recordedFile = await rpc(remoteEnv, [], [initialize, call(41, "record_screenshot", { node_id: "V-home", platform: "web", file: pngPath })]);
+    const recordedOps = state.receivedOps[0] ?? [];
+    check(
+      "record_screenshot with a file uploads, then records the returned url",
+      state.uploads.length === 1 &&
+        recordedOps.length === 1 &&
+        recordedOps[0].op === "record_screenshot" &&
+        recordedOps[0].form === "url" &&
+        recordedOps[0].source === "manual" &&
+        recordedOps[0].value === uploadBody?.url,
+      JSON.stringify({ ops: recordedOps, res: recordedFile.responses.find((r) => r.id === 41) }),
+    );
+
+    state.uploads.length = 0;
+    const both = await rpc(remoteEnv, [], [initialize, call(42, "record_screenshot", { node_id: "V-home", platform: "web", file: pngPath, form: "url", value: "https://x.test/a.png" })]);
+    check("record_screenshot refuses a file together with form/value", isError(both.responses, 42) && state.uploads.length === 0);
+
+    state.refuseUpload = 415;
+    const refusedUpload = await rpc(remoteEnv, [], [initialize, call(43, "upload_screenshot", { file: pngPath })]);
+    state.refuseUpload = 0;
+    const uploadRefusedText = refusedUpload.responses.find((r) => r.id === 43)?.result?.content?.[0]?.text ?? "";
+    check("a refused upload is a tool error carrying the server's message", isError(refusedUpload.responses, 43) && uploadRefusedText.includes("PNG, JPEG, WebP or GIF"), uploadRefusedText);
+
+    const missing = await rpc(remoteEnv, [], [initialize, call(44, "upload_screenshot", { file: path.join(tmp, "nope.png") })]);
+    check("a missing file is a tool error", isError(missing.responses, 44));
+
+    const repoUpload = await rpc({}, ["--bundle", bundlePath], [initialize, call(45, "upload_screenshot", { file: pngPath })]);
+    const repoText = repoUpload.responses.find((r) => r.id === 45)?.result?.content?.[0]?.text ?? "";
+    check("upload_screenshot refuses in repo mode", isError(repoUpload.responses, 45) && /hosted/i.test(repoText), repoText);
   } finally {
     server.close();
     fs.rmSync(tmp, { recursive: true, force: true });

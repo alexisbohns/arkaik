@@ -43,6 +43,8 @@ import {
   type ReleaseTaggedEvent,
   type ValueId,
 } from "@arkaik/schema";
+import { readFile } from "node:fs/promises";
+
 import { ToolError, type ToolDefinition, type ToolHandler } from "./protocol";
 import { buildKritikCatalog } from "./kritik-tools";
 import { buildDecideCatalog } from "./decide-tools";
@@ -171,6 +173,31 @@ function requirePlatform(args: Record<string, unknown>): PlatformId {
 }
 
 /** Narrow a tool argument to a screenshot form, refusing anything else. */
+/**
+ * Upload a local image into the hosted project's private bucket and return its
+ * authenticated URL (spec 2026-12-19). Refused in repo mode, where a
+ * screenshot is a relative path next to the bundle and nothing is uploaded.
+ */
+async function uploadScreenshotFile(ctx: ToolContext, file: string): Promise<{ id: string; url: string }> {
+  if (ctx.store.uploadAsset === undefined) {
+    throw new ToolError(
+      "Uploading a screenshot works on hosted projects only. In a repo, commit the image next to the bundle and record it with form: path.",
+    );
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await readFile(file));
+  } catch (error) {
+    throw new ToolError(`Cannot read ${file}: ${(error as Error).message}`);
+  }
+  try {
+    const uploaded = await ctx.store.uploadAsset(bytes);
+    return { id: uploaded.id, url: uploaded.url };
+  } catch (error) {
+    throw new ToolError(`Upload refused: ${(error as Error).message}`);
+  }
+}
+
 function requireScreenshotForm(args: Record<string, unknown>): "url" | "path" | "data" {
   const raw = requireString(args, "form");
   if (raw === "url" || raw === "path" || raw === "data") return raw;
@@ -586,9 +613,24 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
 
   tool(
     {
+      name: "upload_screenshot",
+      description:
+        "Hosted projects only: upload a local image (PNG, JPEG, WebP or GIF, up to 4 MB) into the project's private storage and get back its url. The url works only for people who can read the project; record it with record_screenshot (form: url), or pass `file` to record_screenshot to do both at once. The same image uploaded twice is the same url.",
+      inputSchema: {
+        type: "object",
+        properties: { file: { type: "string", description: "Path to the image on this machine." } },
+        required: ["file"],
+        additionalProperties: false,
+      },
+    },
+    async (args) => uploadScreenshotFile(ctx, requireString(args, "file")),
+  );
+
+  tool(
+    {
       name: "record_screenshot",
       description:
-        "Record a screenshot for one platform slot of a view or acceptance (screenshot.recorded). `form` is url (https), path (relative to the bundle) or data (an image data URI). Source is manual; CI posts through the screenshots door. Never patch metadata.platformScreenshots with update_node.",
+        "Record a screenshot for one platform slot of a view or acceptance (screenshot.recorded). Give `form` and `value` — url (https), path (relative to the bundle) or data (an image data URI) — or, on a hosted project, `file` instead: a local image that is uploaded to the project's private storage first and recorded by its url. Source is manual; CI posts through the screenshots door. Never patch metadata.platformScreenshots with update_node.",
       inputSchema: {
         type: "object",
         properties: {
@@ -596,17 +638,28 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
           platform: { type: "string", enum: [...PLATFORM_IDS] },
           form: { type: "string", enum: ["url", "path", "data"] },
           value: { type: "string", description: "The https URL, relative path or image data URI, per form." },
+          file: { type: "string", description: "Hosted only, instead of form and value: a local image to upload and record." },
           detail: { type: "string" },
         },
-        required: ["node_id", "platform", "form", "value"],
+        required: ["node_id", "platform"],
         additionalProperties: false,
       },
     },
     async (args) => {
       const nodeId = requireString(args, "node_id");
       const platform = requirePlatform(args);
-      const form = requireScreenshotForm(args);
-      const value = requireString(args, "value");
+      let form: "url" | "path" | "data";
+      let value: string;
+      if (args.file !== undefined) {
+        if (args.form !== undefined || args.value !== undefined) {
+          throw new ToolError("Give either `file`, or `form` and `value` — not both.");
+        }
+        form = "url";
+        value = (await uploadScreenshotFile(ctx, requireString(args, "file"))).url;
+      } else {
+        form = requireScreenshotForm(args);
+        value = requireString(args, "value");
+      }
       const graph = await load(ctx);
       const ops: MutationOp[] = [
         {
