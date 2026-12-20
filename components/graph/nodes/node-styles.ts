@@ -1,11 +1,12 @@
 import type { StatusId } from "@/lib/config/statuses";
-import type { FormatId } from "@arkaik/schema";
+import type { FormatId, ShotSlotKey } from "@arkaik/schema";
 import type { PlatformId } from "@/lib/config/platforms";
 import type { SpeciesId } from "@/lib/config/species";
 import type { RefType } from "@/lib/data/types";
 import type { DecisionStatusId } from "@/lib/config/decision-statuses";
 import type { LucideIcon } from "lucide-react";
 import {
+  Globe,
   Monitor,
   Smartphone,
   Apple,
@@ -65,6 +66,21 @@ export const FORMAT_ICONS: Record<FormatId, LucideIcon> = {
   mobile:  Smartphone,
   desktop: Monitor,
 };
+
+/** A screenshot slot's glyph: its platform's, or its format's. */
+export const SLOT_ICONS: Record<ShotSlotKey, LucideIcon> = {
+  ...PLATFORM_ICONS,
+  "web:mobile": FORMAT_ICONS.mobile,
+  "web:desktop": FORMAT_ICONS.desktop,
+};
+
+/** On a wall with formats, plain web sits beside desktop web: it takes the globe, so the monitor means desktop alone. */
+const FORMAT_WALL_ICONS: Record<ShotSlotKey, LucideIcon> = { ...SLOT_ICONS, web: Globe };
+
+/** The Screens map's slot glyphs, for a wall that shows web by format (`wallHasFormats`) or not. */
+export function wallSlotIcons(hasFormats: boolean): Record<ShotSlotKey, LucideIcon> {
+  return hasFormats ? FORMAT_WALL_ICONS : SLOT_ICONS;
+}
 
 /**
  * The canvas species glyphs, kept exported under their historical name.

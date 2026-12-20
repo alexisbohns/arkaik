@@ -1,13 +1,14 @@
-import type { PlatformId } from "@/lib/config/platforms";
+import type { ShotSlotKey } from "@arkaik/schema";
 
 /**
  * What the Screens map learns about its shots, for the tab's lifetime: each
  * shot's measured proportions, and which shots failed to load.
  *
- * Nothing records an image's dimensions, so a frame starts at its platform's
+ * Nothing records an image's dimensions, so a frame starts at its slot's
  * default shape and takes the shot's own once it has loaded (spec § Images).
- * Kept at module level, keyed `viewId|platform`, so leaving the map and coming
- * back keeps every proportion already learned: a frame changes width at most
+ * Kept at module level, keyed `viewId|slot` — a platform, or one format of web,
+ * so a mobile and a desktop shot never share a shape — so leaving the map and
+ * coming back keeps every proportion already learned: a frame changes width at most
  * once per shot per tab. Each entry remembers the shot it was measured from —
  * by its fingerprint, `shotKey` — and answers only while that is still the
  * slot's shot: a new shot starts from the default again rather than wearing
@@ -57,7 +58,7 @@ let pending = new Map<string, AspectEntry>();
 let frame: number | null = null;
 const listeners = new Set<() => void>();
 
-const slotOf = (viewId: string, platform: PlatformId) => `${viewId}|${platform}`;
+const entryOf = (viewId: string, slot: ShotSlotKey) => `${viewId}|${slot}`;
 
 function flush(): void {
   frame = null;
@@ -75,9 +76,9 @@ function flush(): void {
 }
 
 /** A shot loaded: `key` = `shotKey(shot)`, `ratio` = naturalWidth / naturalHeight. Applied on the next animation frame. */
-export function reportAspect(viewId: string, platform: PlatformId, key: string, ratio: number): void {
+export function reportAspect(viewId: string, slot: ShotSlotKey, key: string, ratio: number): void {
   if (!Number.isFinite(ratio) || ratio <= 0) return;
-  pending.set(slotOf(viewId, platform), { key, ratio });
+  pending.set(entryOf(viewId, slot), { key, ratio });
   if (frame === null) frame = window.requestAnimationFrame(flush);
 }
 
@@ -101,29 +102,29 @@ export function getServerAspectSnapshot(): ReadonlyMap<string, AspectEntry> {
 export function aspectFrom(
   aspects: ReadonlyMap<string, AspectEntry>,
   viewId: string,
-  platform: PlatformId,
+  slot: ShotSlotKey,
   key: string,
 ): number | undefined {
-  const entry = aspects.get(slotOf(viewId, platform));
+  const entry = aspects.get(entryOf(viewId, slot));
   return entry && entry.key === key ? entry.ratio : undefined;
 }
 
 const failures = new Set<string>();
 const failureListeners = new Set<() => void>();
 
-const failureOf = (viewId: string, platform: PlatformId, key: string) => `${slotOf(viewId, platform)}|${key}`;
+const failureOf = (viewId: string, slot: ShotSlotKey, key: string) => `${entryOf(viewId, slot)}|${key}`;
 
 /** A shot did not load (`key` = `shotKey(shot)`): remembered for the tab, applied at once. */
-export function reportShotFailure(viewId: string, platform: PlatformId, key: string): void {
-  const entry = failureOf(viewId, platform, key);
+export function reportShotFailure(viewId: string, slot: ShotSlotKey, key: string): void {
+  const entry = failureOf(viewId, slot, key);
   if (failures.has(entry)) return;
   failures.add(entry);
   for (const listener of failureListeners) listener();
 }
 
 /** Whether this slot's shot (`key`) already failed in this tab. */
-export function hasShotFailed(viewId: string, platform: PlatformId, key: string): boolean {
-  return failures.has(failureOf(viewId, platform, key));
+export function hasShotFailed(viewId: string, slot: ShotSlotKey, key: string): boolean {
+  return failures.has(failureOf(viewId, slot, key));
 }
 
 export function subscribeShotFailures(listener: () => void): () => void {

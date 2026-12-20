@@ -20,6 +20,10 @@ const {
   staleLine,
   proofLine,
   inspectorRows,
+  screenStateLine,
+  absentTitle,
+  spokenRow,
+  spokenCell,
   stripLinks,
   frameInStrip,
   frameBoxOf,
@@ -62,8 +66,8 @@ function test(name, fn) {
 
 const day = (ts) => formatShotDate(ts);
 
-function cell(platform, state, overrides = {}) {
-  return { platform, state, status: null, shot: null, staleBecause: [], proof: null, ...overrides };
+function cell(slot, state, overrides = {}) {
+  return { platform: slot.split(":")[0], slot, state, status: null, shot: null, staleBecause: [], proof: null, absence: state === "absent" ? "off-platform" : null, ...overrides };
 }
 function shot(source, ts, overrides = {}) {
   return { value: "data:image/png;base64,AA==", form: "data", source, ts, commit: null, ...overrides };
@@ -111,6 +115,7 @@ const wall = {
   ],
   screens: new Map([["V-a", screenA]]),
   platforms: ["web", "ios", "android"],
+  slots: ["web", "ios", "android"],
   empty: null,
   anyShot: true,
 };
@@ -166,8 +171,8 @@ test("proof: unknown says so, and a cell that is not live has no proof line", ()
 
 test("one row per platform of the wall, in the wall's order, worded by the model's cellWord", () => {
   const rows = inspectorRows(wall, screenA);
-  assert.deepEqual(rows.map((row) => row.platform), ["web", "ios", "android"]);
-  assert.deepEqual(rows.map((row) => row.platformLabel), ["Web", "iOS", "Android"]);
+  assert.deepEqual(rows.map((row) => row.slot), ["web", "ios", "android"]);
+  assert.deepEqual(rows.map((row) => row.slotLabel), ["Web", "iOS", "Android"]);
   assert.deepEqual(rows.map((row) => row.word), [screenA.cells.web, screenA.cells.ios, screenA.cells.android].map(cellWord));
   assert.deepEqual(rows.map((row) => row.tone), ["live", "gap", "quiet"]);
   assert.deepEqual(rows.map((row) => row.state), ["live-current", "live-stale", "not-live"]);
@@ -178,13 +183,13 @@ test("a row names the status only when its word does not already say it", () => 
   assert.equal(rows[0].status, null, "Live says Live");
   assert.equal(rows[1].status, "Live", "Stale is still Live");
   assert.equal(rows[2].status, null, "a not-live word is the status label itself");
-  const absent = inspectorRows({ ...wall, platforms: ["web"] }, { ...screenA, cells: { web: cell("web", "absent", { status: "live" }) } });
+  const absent = inspectorRows({ ...wall, platforms: ["web"], slots: ["web"] }, { ...screenA, cells: { web: cell("web", "absent", { status: "live" }) } });
   assert.equal(absent[0].status, null, "an absent platform names no status");
 });
 
 test("an absent platform words no shot, even when its slot still holds one", () => {
   const absent = inspectorRows(
-    { ...wall, platforms: ["web"] },
+    { ...wall, platforms: ["web"], slots: ["web"] },
     { ...screenA, cells: { web: cell("web", "absent", { status: "live", shot: shot("ci", T1) }) } },
   );
   assert.equal(absent[0].word, "Absent");
@@ -199,7 +204,79 @@ test("rows carry the shot, stale and proof lines; a platform with no cell is lef
   assert.equal(rows[1].stale, staleLine(screenA.cells.ios));
   assert.equal(rows[1].proof, proofLine(screenA.cells.ios));
   const partial = inspectorRows(wall, { ...screenA, cells: { ios: screenA.cells.ios } });
-  assert.deepEqual(partial.map((row) => row.platform), ["ios"]);
+  assert.deepEqual(partial.map((row) => row.slot), ["ios"]);
+});
+
+// --- Web formats (spec 2026-12-20 § 5): a row per slot, one status per platform ---
+
+const webCells = {
+  "web:mobile": cell("web:mobile", "live-current", { status: "live", shot: shot("manual", T1) }),
+  "web:desktop": cell("web:desktop", "live-no-shot", { status: "live" }),
+};
+const webWall = { ...wall, platforms: ["web"], slots: ["web:mobile", "web:desktop"] };
+const mixedWall = { ...wall, platforms: ["web", "ios"], slots: ["web:mobile", "web:desktop", "ios"] };
+
+test("rows are slots: Mobile and Desktop on a web-only wall, Web mobile and Web desktop beside iOS", () => {
+  const webRows = inspectorRows(webWall, { ...screenA, cells: webCells });
+  assert.deepEqual(webRows.map((row) => row.slotLabel), ["Mobile", "Desktop"]);
+  assert.deepEqual(webRows.map((row) => row.slot), ["web:mobile", "web:desktop"]);
+  assert.deepEqual(webRows.map((row) => row.word), ["Live", "No shot"]);
+  assert.deepEqual(webRows.map((row) => row.shot), [`Shot ${day(T1)} · Recorded by hand`, null]);
+  const mixedRows = inspectorRows(mixedWall, { ...screenA, cells: { ...webCells, ios: screenA.cells.ios } });
+  assert.deepEqual(mixedRows.map((row) => row.slotLabel), ["Web mobile", "Web desktop", "iOS"]);
+});
+
+test("the caption counts platforms for live and slots for a missing or stale shot", () => {
+  assert.equal(screenStateLine({ ...screenA, cells: webCells }, webWall.slots), "1/1 live · 1 without a shot");
+  const stale = { ...webCells, "web:mobile": cell("web:mobile", "live-stale", { status: "live" }), ios: cell("ios", "not-live", { status: "development" }) };
+  assert.equal(screenStateLine({ ...screenA, cells: stale }, mixedWall.slots), "1/2 live · 1 stale · 1 without a shot");
+  assert.equal(screenStateLine(screenA, wall.slots), "2/3 live · 1 stale", "without formats, as ever");
+});
+
+test("the caption leaves out a platform whose every slot is absent, and counts one with a slot left", () => {
+  const off = { "web:mobile": cell("web:mobile", "absent"), "web:desktop": cell("web:desktop", "absent"), ios: screenA.cells.ios };
+  assert.equal(screenStateLine({ ...screenA, cells: off }, mixedWall.slots), "1/1 live · 1 stale");
+  const half = { ...webCells, "web:mobile": cell("web:mobile", "absent") };
+  assert.equal(screenStateLine({ ...screenA, cells: half }, webWall.slots), "1/1 live · 1 without a shot");
+});
+
+test("spoken rows use the slot's label", () => {
+  assert.equal(spokenRow("web:mobile", webCells["web:mobile"], false), "Mobile: live.");
+  assert.equal(spokenRow("web:desktop", webCells["web:desktop"], true), "Web desktop: live, no shot yet.");
+  assert.equal(spokenRow("ios", screenA.cells.ios, true), "iOS: stale.");
+  assert.equal(spokenRow("android", screenA.cells.android, true), "Android: development.");
+  assert.equal(spokenRow("web", cell("web", "not-live"), true), "Web: no status.");
+});
+
+// [what, slot, the cell's absence, side-row and frame words, ghost title]
+const ABSENCES = [
+  ["off the platform, plain web", "web", "off-platform", "Web: not on this platform", "Not on Web"],
+  ["off the platform, a web format", "web:mobile", "off-platform", "Web mobile: not on this platform", "Not on Web"],
+  ["off the platform, iOS", "ios", "off-platform", "iOS: not on this platform", "Not on iOS"],
+  ["on web, a format the view does not keep", "web:desktop", "no-format", "Web desktop: not kept in this format", "Not kept in this format"],
+  ["on web, plain web of a view kept by format", "web", "by-format", "Web: kept by format", "Kept by format"],
+];
+for (const [what, slot, absence, spoken, title] of ABSENCES) {
+  test(`an absent cell says why, side by side, alone and as a ghost: ${what}`, () => {
+    const absent = cell(slot, "absent", { absence, status: "live" });
+    assert.equal(spokenRow(slot, absent, true), `${spoken}.`);
+    assert.equal(spokenCell(slot, absent, true), spoken);
+    assert.equal(absentTitle(slot, absent), title);
+  });
+}
+
+test("a slot with no cell reads as off the platform", () => {
+  assert.equal(spokenRow("ios", undefined, true), "iOS: not on this platform.");
+  assert.equal(spokenCell("ios", undefined, true), "iOS: not on this platform");
+  assert.equal(absentTitle("ios", undefined), "Not on iOS");
+});
+
+test("a lone frame's reading: the state, its shot and its date", () => {
+  assert.equal(spokenCell("web", screenA.cells.web, true), `Web: live, shot current, ${day(T1)}`);
+  assert.equal(spokenCell("ios", screenA.cells.ios, true), `iOS: live, shot may be stale, ${day(T1)}`);
+  assert.equal(spokenCell("web:desktop", webCells["web:desktop"], false), "Desktop: live, no shot yet");
+  assert.equal(spokenCell("android", screenA.cells.android, true), "Android: development, has a shot");
+  assert.equal(spokenCell("web", cell("web", "not-live"), true), "Web: no status");
 });
 
 test("strip links: the strip it was selected in, then the others in strip order", () => {

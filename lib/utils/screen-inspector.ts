@@ -11,13 +11,17 @@
  * one and that loader throws by name until its table learns it.
  */
 
-import { platformLabel, type PlatformId } from "@/lib/config/platforms";
+import { parseSlotKey, type ShotSlotKey } from "@arkaik/schema";
+import { platformLabel } from "@/lib/config/platforms";
 import { STATUSES, type StatusId } from "@/lib/config/statuses";
 import { formatShotDate } from "@/lib/utils/screenshot-ops";
 import {
   cellWord,
+  countScreen,
   frameIdsOf,
+  slotKeyLabel,
   stripIdOf,
+  wallSlotLabel,
   type PlatformCell,
   type ShotState,
   type Wall,
@@ -38,10 +42,11 @@ import {
 /** How a row reads at a glance: a current live shot, a gap to fix, or nothing to act on. */
 export type InspectorTone = "live" | "gap" | "quiet";
 
-/** One platform's line in the inspector. Every string is ready to render; null means "leave the line out". */
+/** One slot's line in the inspector: a platform, or one format of web. Every string is ready to render; null means "leave the line out". */
 export interface InspectorRow {
-  platform: PlatformId;
-  platformLabel: string;
+  slot: ShotSlotKey;
+  /** "iOS"; "Mobile", or "Web mobile" with other platforms in scope. */
+  slotLabel: string;
   state: ShotState;
   /** The side-by-side word (`cellWord`): "Live", "Stale", "No shot", "Unset", "Absent" or a status label. */
   word: string;
@@ -107,32 +112,97 @@ export function proofLine(cell: PlatformCell): string | null {
 }
 
 /**
- * One row per platform of the wall's menu, in `wall.platforms` order; a
- * platform with no cell is left out. An absent row carries its word only: no
+ * One row per slot of the wall's menu, in `wall.slots` order; a slot with no
+ * cell is left out. An absent row carries its word only: no
  * status, no shot, and (by the model) no stale reason or proof.
  */
 export function inspectorRows(wall: Wall, screen: WallScreen): InspectorRow[] {
   const rows: InspectorRow[] = [];
-  for (const platform of wall.platforms) {
-    const cell = screen.cells[platform];
+  for (const slot of wall.slots) {
+    const cell = screen.cells[slot];
     if (!cell) continue;
     const word = cellWord(cell);
     const label = cell.status ? statusLabel(cell.status) : null;
     rows.push({
-      platform,
-      platformLabel: platformLabel(platform),
+      slot,
+      slotLabel: wallSlotLabel(wall, slot),
       state: cell.state,
       word,
       tone: TONES[cell.state],
       status: cell.state !== "absent" && label !== null && label !== word ? label : null,
-      // A platform the view is not on has nothing to say about a shot its
-      // slot may still hold from before: the word ("Absent") is the whole row.
+      // A slot the view does not keep has nothing to say about a shot it
+      // may still hold from before: the word ("Absent") is the whole row.
       shot: cell.state === "absent" ? null : shotLine(cell),
       stale: staleLine(cell),
       proof: proofLine(cell),
     });
   }
   return rows;
+}
+
+/** The platform a slot belongs to, as words: status is the platform's, so a web format is live "on Web". */
+export function slotPlatformLabel(slot: ShotSlotKey): string {
+  return platformLabel(parseSlotKey(slot)?.platform ?? slot);
+}
+
+/** The two reasons that are about a format; the third names a platform. */
+const FORMAT_ABSENCES = { "no-format": "not kept in this format", "by-format": "kept by format" } as const;
+
+/** Why the view has no such screen, as words; a slot with no cell reads as off its platform. */
+function absentPhrase(cell: PlatformCell | undefined): string {
+  const reason = cell?.absence ?? "off-platform";
+  return reason === "off-platform" ? "not on this platform" : FORMAT_ABSENCES[reason];
+}
+
+/** The absent ghost's title: "Not on iOS", "Not kept in this format", "Kept by format". */
+export function absentTitle(slot: ShotSlotKey, cell: PlatformCell | undefined): string {
+  const reason = cell?.absence ?? "off-platform";
+  if (reason === "off-platform") return `Not on ${slotPlatformLabel(slot)}`;
+  const phrase = FORMAT_ABSENCES[reason];
+  return phrase.charAt(0).toUpperCase() + phrase.slice(1);
+}
+
+function rowWord(cell: PlatformCell | undefined): string {
+  if (!cell) return absentPhrase(cell);
+  switch (cell.state) {
+    case "absent":
+      return absentPhrase(cell);
+    case "live-current":
+      return "live";
+    case "live-stale":
+      return "stale";
+    case "live-no-shot":
+      return "live, no shot yet";
+    case "not-live":
+      return cell.status === null ? "no status" : cellWord(cell).toLowerCase();
+  }
+}
+
+/** One side-by-side row as the frame's accessible name reads it: "Desktop: live, no shot yet." */
+export function spokenRow(slot: ShotSlotKey, cell: PlatformCell | undefined, multiPlatform: boolean): string {
+  return `${slotKeyLabel(slot, multiPlatform)}: ${rowWord(cell)}.`;
+}
+
+function cellPhrase(cell: PlatformCell | undefined): string {
+  if (!cell || cell.state === "absent") return absentPhrase(cell);
+  const date = dateOf(cell.shot?.ts);
+  const dated = (text: string) => (date ? `${text}, ${date}` : text);
+  if (cell.state === "live-current") return dated("live, shot current");
+  if (cell.state === "live-stale") return dated("live, shot may be stale");
+  if (cell.state === "live-no-shot") return "live, no shot yet";
+  const status = cell.status === null ? "no status" : statusLabel(cell.status).toLowerCase();
+  return cell.shot ? `${status}, has a shot` : status;
+}
+
+/** A lone slot's reading, for the frame's accessible name: "iOS: live, shot current, 11/3/2026". No full stop: a date may end in one. */
+export function spokenCell(slot: ShotSlotKey, cell: PlatformCell | undefined, multiPlatform: boolean): string {
+  return `${slotKeyLabel(slot, multiPlatform)}: ${cellPhrase(cell)}`;
+}
+
+/** A side-by-side frame's caption, in the strip header's grammar: "2/3 live · 1 stale". Live counts platforms, shots count slots (`countScreen`). */
+export function screenStateLine(screen: WallScreen, slots: readonly ShotSlotKey[]): string {
+  const { on, live, stale, noShot } = countScreen(screen, slots);
+  return `${live.length}/${on.length} live` + (stale > 0 ? ` · ${stale} stale` : "") + (noShot > 0 ? ` · ${noShot} without a shot` : "");
 }
 
 export interface StripLink {

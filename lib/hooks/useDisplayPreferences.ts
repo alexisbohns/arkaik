@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
-import { PLATFORMS } from "@/lib/config/platforms";
+import { parseSlotKey } from "@arkaik/schema";
 import type { WallLens } from "@/lib/utils/screen-wall";
 
 /**
@@ -33,8 +33,9 @@ export interface DisplayPreferences {
   acceptanceDisplay: AcceptanceDisplay;
   deliveryCardDisplay: DeliveryCardDisplay;
   /**
-   * The Screens map's lens, as this reader last chose it: a platform, or
-   * `"side"` (every platform stacked in each frame); `null` until they choose.
+   * The Screens map's lens, as this reader last chose it: a screenshot slot
+   * (a platform, or one format of web), or `"side"` (every slot stacked in
+   * each frame); `null` until they choose.
    * Never rendered as-is: the map renders `resolveLens(stored, wall)`, so a
    * lens the current scope does not offer falls back without anything being
    * written back.
@@ -85,9 +86,9 @@ function isDeliveryCardDisplay(value: unknown): value is DeliveryCardDisplay {
   return value === "compact" || value === "detailed";
 }
 
-/** A lens the Screens map can draw. Whether this scope offers it is `resolveLens`'s call, not the store's. */
+/** A lens the Screens map can draw: side by side, or any slot key. Whether this scope offers it is `resolveLens`'s call, not the store's. */
 function isScreensLens(value: unknown): value is WallLens {
-  return value === "side" || PLATFORMS.some((platform) => platform.id === value);
+  return value === "side" || parseSlotKey(value) !== null;
 }
 
 function isScreensGapsOnly(value: unknown): value is boolean {

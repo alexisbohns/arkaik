@@ -451,7 +451,7 @@ const COUNT_EVENTS = [toLive("e-1-web", "V-1", T1, { platform: "web", actor: "al
 
 {
   const {
-    countStrip, isGapCell, isGapFrame, gapCount, resolveLens, lensPlatforms, cellWord, stripCountsLine,
+    countStrip, isGapCell, isGapFrame, gapCount, resolveLens, lensSlots, cellWord, stripCountsLine,
   } = wallModule;
   const wall = wallOf({ nodes: COUNT_NODES, events: COUNT_EVENTS, productId: "app" });
   const strip = wall.strips[0];
@@ -494,8 +494,8 @@ const COUNT_EVENTS = [toLive("e-1-web", "V-1", T1, { platform: "web", actor: "al
     gapCount(wall, "web") === 2 && gapCount(wall, "ios") === 2 && gapCount(wall, "android") === 0 && gapCount(wall, "side") === 4,
     show(["web", "ios", "android", "side"].map((lens) => gapCount(wall, lens))));
 
-  check("lensPlatforms: the lens, or every wall platform side by side",
-    same(lensPlatforms(wall, "ios"), ["ios"]) && same(lensPlatforms(wall, "side"), ["web", "ios", "android"]));
+  check("lensSlots: the lens, or every wall slot side by side",
+    same(lensSlots(wall, "ios"), ["ios"]) && same(lensSlots(wall, "side"), ["web", "ios", "android"]));
 
   check("resolveLens: a stored platform or side is kept when the wall has it",
     resolveLens("ios", wall) === "ios" && resolveLens("side", wall) === "side");
@@ -518,6 +518,203 @@ const COUNT_EVENTS = [toLive("e-1-web", "V-1", T1, { platform: "web", actor: "al
       cellWord({ state: "not-live", status: "archived" }) === "Archived" &&
       cellWord({ state: "absent", status: "live" }) === "Absent");
 }
+
+// --- Slots: one cell per screenshot slot (spec 2026-12-20 § 5) --------------
+
+const FORMATS_BOTH = ["mobile", "desktop"];
+const JEU = { id: "jeu", title: "Jeu", platforms: ["web"], web_formats: FORMATS_BOTH };
+const DOCS = { id: "docs", title: "Docs", platforms: ["web"] };
+const GAME = { id: "game", title: "Game", platforms: ["web", "ios"], web_formats: FORMATS_BOTH };
+const fmtShots = (shots, metas) => ({ webFormatScreenshots: shots, webFormatScreenshotMeta: metas });
+const shotMeta = (ts) => ({ ts, source: "manual", form: "url" });
+
+// V-live: live on web at T0, only a current mobile shot (T1).
+// V-merge: both shots filed (mobile T1, desktop T3) and a merge at T2.
+// V-bare: no shot at all, and an unfiled plain web shot.
+const SLOT_NODES = [
+  flow("F-slots", "Slots", [V("V-live"), V("V-merge"), V("V-bare")], "jeu"),
+  view("V-live", "Live", { platforms: ["web"], metadata: { product: "jeu", ...fmtShots({ mobile: "https://x/live-m.png" }, { mobile: shotMeta(T1) }) } }),
+  view("V-merge", "Merge", {
+    platforms: ["web"],
+    metadata: {
+      product: "jeu",
+      ...fmtShots({ mobile: "https://x/merge-m.png", desktop: "https://x/merge-d.png" }, { mobile: shotMeta(T1), desktop: shotMeta(T3) }),
+    },
+  }),
+  view("V-bare", "Bare", { platforms: ["web"], metadata: { product: "jeu", platformScreenshots: { web: "https://x/bare-plain.png" } } }),
+];
+const SLOT_EVENTS = [
+  toLive("e-live", "V-live", T0, { platform: "web" }),
+  toLive("e-merge-live", "V-merge", T0, { platform: "web" }),
+  { id: "e-merge", ts: T2, type: "ref.status_changed", node_id: "V-merge", ref_id: "gh-1", to: "merged", synced_at: T2 },
+];
+
+{
+  const { countStrip, gapCount, isGapFrame, lensSlots, resolveLens, stripCountsLine } = wallModule;
+  const wall = wallOf({ nodes: SLOT_NODES, events: SLOT_EVENTS, products: [JEU], productId: null, root: null });
+  const strip = wall.strips[0];
+  const cell = (viewId, slot) => wall.screens.get(viewId).cells[slot];
+
+  check("slots: a web-only product with both formats has two slots, one platform",
+    same(wall.slots, ["web:mobile", "web:desktop"]) && same(wall.platforms, ["web"]), show([wall.slots, wall.platforms]));
+  check("every screen has one cell per wall slot, each knowing its slot",
+    [...wall.screens.values()].every((screen) => same(Object.keys(screen.cells), ["web:mobile", "web:desktop"]) &&
+      Object.entries(screen.cells).every(([key, c]) => c.slot === key && c.platform === "web")));
+  check("a live view with a current mobile shot only: live-current and live-no-shot",
+    cell("V-live", "web:mobile").state === "live-current" && cell("V-live", "web:desktop").state === "live-no-shot",
+    show([cell("V-live", "web:mobile").state, cell("V-live", "web:desktop").state]));
+  check("a format cell reads its shot and provenance from the format maps",
+    cell("V-live", "web:mobile").shot?.value === "https://x/live-m.png" && cell("V-live", "web:mobile").shot?.ts === T1 &&
+      cell("V-live", "web:desktop").shot === null);
+  check("status is the platform's: both web slots carry web's status", cell("V-live", "web:mobile").status === "live" && cell("V-live", "web:desktop").status === "live");
+  check("gapCount counts each slot; the side-by-side line counts the web platform once",
+    gapCount(wall, "side") === 4 && gapCount(wall, "web:mobile") === 2 && gapCount(wall, "web:desktop") === 2 && stripCountsLine(wall, { ...strip, viewIds: ["V-live"] }, "side") === "Web 1/1 · 1 without a shot" &&
+      stripCountsLine(wall, { ...strip, viewIds: ["V-live"] }, "web:mobile") === "1/1 live on Mobile",
+    show([gapCount(wall, "side"), stripCountsLine(wall, { ...strip, viewIds: ["V-live"] }, "side")]));
+  check("a merge between the two shots makes only the mobile one stale",
+    cell("V-merge", "web:mobile").state === "live-stale" && cell("V-merge", "web:desktop").state === "live-current" &&
+      cell("V-merge", "web:mobile").staleBecause.length === 1 && cell("V-merge", "web:desktop").staleBecause.length === 0,
+    show([cell("V-merge", "web:mobile").state, cell("V-merge", "web:desktop").state]));
+  check("an unfiled plain web shot fills no format cell",
+    cell("V-bare", "web:mobile").shot === null && cell("V-bare", "web:desktop").shot === null && !("web" in wall.screens.get("V-bare").cells));
+  const bareOnly = wallOf({ nodes: [SLOT_NODES[0], SLOT_NODES[3]], products: [JEU], productId: null, root: null });
+  check("anyShot is decided from the cells: an unfiled shot alone is not a wall shot", bareOnly.anyShot === false && wall.anyShot === true);
+
+  check("countStrip: `on` and `live` once per platform; `stale` and `noShot` per slot",
+    same(countStrip(wall, strip, "side"), { views: 3, perPlatform: { web: { on: 3, live: 3 } }, stale: 1, noShot: 3 }),
+    show(countStrip(wall, strip, "side")));
+  check("countStrip on one format: that slot's pairs", same(countStrip(wall, strip, "web:desktop"), { views: 3, perPlatform: { web: { on: 3, live: 3 } }, stale: 0, noShot: 2 }),
+    show(countStrip(wall, strip, "web:desktop")));
+  check("stripCountsLine: a lone format reads as its own name", stripCountsLine(wall, strip, "web:mobile") === "3/3 live on Mobile · 1 stale · 1 without a shot",
+    stripCountsLine(wall, strip, "web:mobile"));
+  check("isGapFrame and lensSlots follow the slot lens",
+    isGapFrame(wall, "V-live", "web:desktop") && !isGapFrame(wall, "V-live", "web:mobile") && isGapFrame(wall, "V-merge", "web:mobile") &&
+      same(lensSlots(wall, "side"), ["web:mobile", "web:desktop"]) && same(lensSlots(wall, "web:desktop"), ["web:desktop"]));
+
+  check("resolveLens: a platform key the formats wall lacks falls back to the first slot",
+    resolveLens("ios", wall) === "web:mobile" && resolveLens("web", wall) === "web:mobile" && resolveLens(null, wall) === "web:mobile" &&
+      resolveLens("web:desktop", wall) === "web:desktop" && resolveLens("side", wall) === "side");
+  const oneFormat = wallOf({ nodes: SLOT_NODES, products: [{ ...JEU, web_formats: ["desktop"] }], productId: null, root: null });
+  check("resolveLens: one slot is that slot, whatever is stored", same(oneFormat.slots, ["web:desktop"]) && resolveLens("side", oneFormat) === "web:desktop");
+  check("resolveLens: a stored format the wall lacks falls back to the one it has", resolveLens("web:mobile", oneFormat) === "web:desktop");
+
+  const junk = (id, meta) => view(id, id, { platforms: ["web"], metadata: { product: "jeu", ...fmtShots({ mobile: `https://x/${id}.png` }, meta) } });
+  const junkWall = wallOf({
+    nodes: [junk("V-string", "junk"), junk("V-array", { mobile: [T1, "manual"] })],
+    events: SLOT_EVENTS, products: [JEU], productId: null, root: null,
+  });
+  check("a malformed webFormatScreenshotMeta never throws: the shot stands, with no provenance",
+    ["V-string", "V-array"].every((id) => {
+      const { shot } = junkWall.screens.get(id).cells["web:mobile"];
+      return shot?.value === `https://x/${id}.png` && shot.source === null && shot.ts === null;
+    }));
+}
+
+{
+  // "All products": a product with formats beside one without.
+  const nodes = [
+    flow("F-jeu", "Jeu flow", [V("V-jeu")], "jeu"),
+    view("V-jeu", "Jeu", { platforms: ["web"], metadata: { product: "jeu", platformScreenshots: { web: "https://x/jeu-plain.png" } } }),
+    view("V-doc", "Doc", { platforms: ["web"], metadata: { product: "docs", platformScreenshots: { web: "https://x/doc.png" } } }),
+  ];
+  const all = wallOf({ nodes, products: [JEU, DOCS], productId: null, root: null });
+  check("All products: plain web first when a web view has no formats, then the formats",
+    same(all.slots, ["web", "web:mobile", "web:desktop"]) && same(all.platforms, ["web"]), show(all.slots));
+  const states = (viewId) => all.slots.map((slot) => all.screens.get(viewId).cells[slot].state);
+  check("All products: each view is absent in the other product's slots",
+    same(states("V-doc"), ["live-current", "absent", "absent"]) && same(states("V-jeu"), ["absent", "live-no-shot", "live-no-shot"]),
+    show([states("V-doc"), states("V-jeu")]));
+  const absences = (w, viewId) => w.slots.map((slot) => w.screens.get(viewId).cells[slot].absence);
+  check("All products: an absent cell says why — web is kept by format, or the format is not kept",
+    same(absences(all, "V-jeu"), ["by-format", null, null]) && same(absences(all, "V-doc"), [null, "no-format", "no-format"]),
+    show([absences(all, "V-jeu"), absences(all, "V-doc")]));
+  const mixedAll = wallOf({
+    nodes: [...nodes, view("V-phone", "Phone", { platforms: ["ios"], metadata: { product: "game" } })],
+    products: [JEU, DOCS, GAME], productId: null, root: null,
+  });
+  check("All products: a view off web is off the platform in every web slot, plain and format alike",
+    same(mixedAll.slots, ["web", "web:mobile", "web:desktop", "ios"]) &&
+      same(absences(mixedAll, "V-phone"), ["off-platform", "off-platform", "off-platform", null]) &&
+      same(absences(mixedAll, "V-jeu"), ["by-format", null, null, "off-platform"]),
+    show([mixedAll.slots, absences(mixedAll, "V-phone"), absences(mixedAll, "V-jeu")]));
+  check("All products: an absent cell still carries the shot its slot holds",
+    all.screens.get("V-jeu").cells.web.state === "absent" && all.screens.get("V-jeu").cells.web.shot?.value === "https://x/jeu-plain.png");
+  check("All products: anyShot reads that carried shot, as it always has", all.anyShot === true);
+
+  const docsOnly = wallOf({ nodes, products: [JEU, DOCS], productId: "docs", root: null });
+  check("a single product's scope reads that product alone", same(docsOnly.slots, ["web"]));
+  const jeuOnly = wallOf({ nodes, products: [JEU, DOCS], productId: "jeu", root: null });
+  check("a single product's scope reads that product's formats", same(jeuOnly.slots, ["web:mobile", "web:desktop"]));
+  const noWeb = wallOf({ nodes, products: [{ id: "jeu", platforms: ["ios"], web_formats: FORMATS_BOTH }], productId: null, root: null });
+  check("a scope without web has no web slot, formats or not", same(noWeb.slots, ["ios"]) && same(noWeb.platforms, ["ios"]), show(noWeb.slots));
+}
+
+{
+  // A mixed wall: web with formats beside ios.
+  const { countStrip, resolveLens, slotLens, stripCountsLine } = wallModule;
+  const nodes = [
+    flow("F-game", "Game", [V("V-both"), V("V-ios")], "game"),
+    view("V-both", "Both", {
+      platforms: ["web", "ios"],
+      metadata: {
+        product: "game",
+        platformScreenshots: { ios: "https://x/both-i.png" },
+        platformScreenshotMeta: { ios: shotMeta(T2) },
+        ...fmtShots({ mobile: "https://x/both-m.png" }, { mobile: shotMeta(T1) }),
+      },
+    }),
+    view("V-ios", "Ios", { platforms: ["ios"], metadata: { product: "game" } }),
+  ];
+  const events = [toLive("e-w", "V-both", T0, { platform: "web" }), toLive("e-i", "V-both", T0, { platform: "ios" }), toLive("e-i2", "V-ios", T0, { platform: "ios" })];
+  const wall = wallOf({ nodes, events, products: [GAME], productId: "game", root: null });
+  const strip = wall.strips[0];
+
+  check("mixed wall: web's slots in place of web, then ios; platforms unchanged",
+    same(wall.slots, ["web:mobile", "web:desktop", "ios"]) && same(wall.platforms, ["web", "ios"]), show([wall.slots, wall.platforms]));
+  check("mixed wall: a view that is not on web is absent in both web slots",
+    same(wall.slots.map((slot) => wall.screens.get("V-ios").cells[slot].state), ["absent", "absent", "live-no-shot"]));
+  check("mixed wall: side by side names platforms, and a slot is a count of its own",
+    stripCountsLine(wall, strip, "side") === "Web 1/1 · iOS 2/2 · 2 without a shot" &&
+      same(countStrip(wall, strip, "side").perPlatform, { web: { on: 1, live: 1 }, ios: { on: 2, live: 2 } }),
+    stripCountsLine(wall, strip, "side"));
+  check("mixed wall: a lone slot says which platform when several are in scope",
+    stripCountsLine(wall, strip, "web:mobile") === "1/1 live on Web mobile" &&
+      stripCountsLine(wall, strip, "web:desktop") === "1/1 live on Web desktop · 1 without a shot" &&
+      stripCountsLine(wall, strip, "ios") === "2/2 live on iOS · 1 without a shot",
+    show(["web:mobile", "web:desktop", "ios"].map((lens) => stripCountsLine(wall, strip, lens))));
+  check("mixed wall: resolveLens keeps a slot or side and replaces plain web",
+    resolveLens("ios", wall) === "ios" && resolveLens("web:desktop", wall) === "web:desktop" && resolveLens("web", wall) === "web:mobile");
+
+  check("slotLens, web: side → mobile → desktop → side",
+    slotLens(wall, "side", "web") === "web:mobile" && slotLens(wall, "web:mobile", "web") === "web:desktop" && slotLens(wall, "web:desktop", "web") === "side");
+  check("slotLens, web: a lens on another platform starts at the first slot", slotLens(wall, "ios", "web") === "web:mobile");
+  check("slotLens, ios (one slot): the toggle — pressed goes side by side, else selects it",
+    slotLens(wall, "ios", "ios") === "side" && slotLens(wall, "side", "ios") === "ios" && slotLens(wall, "web:desktop", "ios") === "ios");
+  check("slotLens: a platform with no slot in the wall leaves the lens alone",
+    slotLens(wall, "side", "android") === "side" && slotLens(wall, "ios", "android") === "ios");
+
+  const plain = wallOf({ nodes: COUNT_NODES, products: PRODUCTS, productId: "app" });
+  check("slotLens, plain platforms: today's toggle exactly",
+    slotLens(plain, "web", "web") === "side" && slotLens(plain, "side", "web") === "web" && slotLens(plain, "ios", "web") === "web" &&
+      slotLens(plain, "android", "android") === "side");
+}
+
+{
+  // The compatibility promise: with no formats, slots are the platforms.
+  const walls = [
+    wallOf({ nodes: ORDER_NODES, edges: ORDER_EDGES, productId: "app" }),
+    wallOf({ nodes: ORDER_NODES, edges: ORDER_EDGES, productId: null }),
+    wallOf({ nodes: COUNT_NODES, events: COUNT_EVENTS, productId: "app" }),
+    wallOf({ nodes: CELL_NODES, edges: CELL_EDGES, events: CELL_EVENTS, productId: null }),
+    wallOf({ nodes: COUNT_NODES, products: [{ id: "app", platforms: ["ios", "android"] }], productId: "app" }),
+    wallOf({ nodes: COUNT_NODES, products: [{ id: "app", platforms: [] }], productId: "app" }),
+  ];
+  check("every project without formats: an absent cell is always off the platform", walls.every((w) =>
+    [...w.screens.values()].every((screen) => Object.values(screen.cells).every((c) => c.absence === (c.state === "absent" ? "off-platform" : null)))));
+  check("every project without formats: slots equal platforms, and cells are keyed by platform", walls.every((w) => same(w.slots, w.platforms) &&
+    [...w.screens.values()].every((screen) => same(Object.keys(screen.cells), w.platforms) && Object.entries(screen.cells).every(([key, c]) => c.slot === key && c.platform === key))));
+}
+
 
 // --- Layout (spec § Layout) -------------------------------------------------
 
@@ -876,6 +1073,50 @@ const EQUIV_EXPECTED = {
     geometry.shotWidth === L.SIDE_TAG_W + L.SIDE_TAG_GAP + widest + L.SIDE_WORD_GAP + L.SIDE_WORD_W, show(geometry));
 }
 
+// --- Layout by slot (spec 2026-12-20 § 5) ------------------------------------
+
+{
+  const L = wallModule;
+  const none = () => undefined;
+  check("defaultAspect: mobile web takes the iOS shape, desktop web the web one, a platform its own",
+    L.defaultAspect("web:mobile") === L.DEFAULT_ASPECT.ios && L.defaultAspect("web:desktop") === L.DEFAULT_ASPECT.web &&
+      ["web", "ios", "android"].every((slot) => L.defaultAspect(slot) === L.DEFAULT_ASPECT[slot]));
+
+  const nodes = [
+    flow("F-game", "Game", [V("V-both")], "game"),
+    view("V-both", "Both", {
+      platforms: ["web", "ios"],
+      metadata: { product: "game", ...fmtShots({ mobile: "https://x/m.png", desktop: "https://x/d.png" }, { mobile: shotMeta(T1), desktop: shotMeta(T1) }) },
+    }),
+  ];
+  const mixed = wallOf({ nodes, products: [GAME], productId: "game", root: null });
+  const widthOn = (lens, aspectOf = none) => L.layoutWall(mixed, lens, aspectOf).boxes.find((box) => box.kind === "frame").shotWidth;
+  check("an unmeasured mobile frame is as wide as an unmeasured iOS one; desktop as wide as web always was",
+    widthOn("web:mobile") === widthOn("ios") && widthOn("web:desktop") === 448, show([widthOn("web:mobile"), widthOn("ios"), widthOn("web:desktop")]));
+  const mobileOnly = (_viewId, slot) => (slot === "web:mobile" ? 0.6 : undefined);
+  check("a measured mobile shot sizes its own frame and no other slot's",
+    widthOn("web:mobile", mobileOnly) === 168 && widthOn("web:desktop", mobileOnly) === 448, show([widthOn("web:mobile", mobileOnly), widthOn("web:desktop", mobileOnly)]));
+  // 3 rows: (280 − 12) / 3 = 89.33; × 0.6 = 54, × 1.6 = 143, × 0.4615 = 41.
+  const side = L.sideGeometry(mixed, "V-both", mobileOnly);
+  check("side by side: one row per slot, each mini at its slot's aspect",
+    side.rowHeight === 268 / 3 && same(side.miniWidths, { "web:mobile": 54, "web:desktop": 143, ios: 41 }), show(side));
+
+  const webOnly = wallOf({ nodes: SLOT_NODES, events: SLOT_EVENTS, products: [JEU], productId: null, root: null });
+  const plain = wallOf({ nodes: COUNT_NODES, products: PRODUCTS, productId: "app" });
+  check("wallHasFormats: only when a slot is a format", L.wallHasFormats(mixed) && L.wallHasFormats(webOnly) && !L.wallHasFormats(plain));
+  check("noGapsLine: a lone slot by its label; side by side by what is in view",
+    L.noGapsLine(webOnly, "web:mobile") === "No gaps on Mobile" && L.noGapsLine(mixed, "web:mobile") === "No gaps on Web mobile" &&
+      L.noGapsLine(webOnly, "side") === "No gaps on any screen" && L.noGapsLine(plain, "side") === "No gaps on any platform" &&
+      L.noGapsLine(plain, "ios") === "No gaps on iOS");
+
+  const tally = (wall, viewId, lens = "side") => L.countScreen(wall.screens.get(viewId), L.lensSlots(wall, lens));
+  check("countScreen: on and live per platform, stale and no shot per slot",
+    same(tally(webOnly, "V-live"), { on: ["web"], live: ["web"], stale: 0, noShot: 1 }) &&
+      same(tally(webOnly, "V-merge"), { on: ["web"], live: ["web"], stale: 1, noShot: 0 }) &&
+      same(tally(webOnly, "V-live", "web:mobile"), { on: ["web"], live: ["web"], stale: 0, noShot: 0 }),
+    show([tally(webOnly, "V-live"), tally(webOnly, "V-merge")]));
+}
+
 // --- The opening camera (review S5) ----------------------------------------
 
 {
@@ -1157,5 +1398,17 @@ const EQUIV_EXPECTED = {
   cache.reportShotFailure("V-broken", "web", urlKey);
   check("reportShotFailure: a repeat tells nobody", told === 1, told);
   stop();
+
+  // Two formats of web are two slots: the same file in both still measures and fails on its own.
+  cache.reportAspect("V-a", "web:mobile", urlKey, 0.46);
+  flushFrames();
+  const slotAspects = cache.getAspectSnapshot();
+  check("aspects are the slot's: a mobile ratio leaves the desktop slot unmeasured, even for the same shot key",
+    cache.aspectFrom(slotAspects, "V-a", "web:mobile", urlKey) === 0.46 &&
+      cache.aspectFrom(slotAspects, "V-a", "web:desktop", urlKey) === undefined &&
+      cache.aspectFrom(slotAspects, "V-a", "web", urlKey) === undefined);
+  cache.reportShotFailure("V-a", "web:mobile", urlKey);
+  check("failures are the slot's: a mobile failure does not mark the desktop slot",
+    cache.hasShotFailed("V-a", "web:mobile", urlKey) && !cache.hasShotFailed("V-a", "web:desktop", urlKey) && !cache.hasShotFailed("V-a", "web", urlKey));
   delete global.window;
 }

@@ -114,11 +114,12 @@ display overrides at **`project.metadata.map_display: Record<string, MapDisplayO
 keyed by map id — built-in ids included, since `journey` and `system` have no
 stored definition to carry a `display`.
 
-The Screens map stores nothing in either place. Its display choice — the
-platform lens — belongs to the person reading, not to the product, so it is kept
-per viewer in the browser (`localStorage["arkaik:display-prefs:<projectId>"]`,
-read through `useDisplayPreferences`) and never written to the bundle or its
-exports. It has no Display popover, and `map_display.screens` is never read.
+The Screens map stores nothing in either place. Its display choice, the lens
+(a platform, one format of web, or side by side), belongs to the person
+reading, not to the product, so it is kept per viewer in the browser
+(`localStorage["arkaik:display-prefs:<projectId>"]`, read through
+`useDisplayPreferences`) and never written to the bundle or its exports. It has
+no Display popover, and `map_display.screens` is never read.
 
 This is a purely additive optional field in an already-`catchall` object (`ProjectMetadataSchema`), so per [bundle-format.md](bundle-format.md) § Schema Versioning it requires **no `schema_version` bump** — the same class of change as `metadata.refs` was. Every existing consumer (app import, published validator, Publik/Synk round-trips, canonical serialization) preserves it today.
 
@@ -250,7 +251,7 @@ direct-projection kind, not it. The journey's own equivalents, and where they di
 |---|---|---|---|
 | **Journey** | `journey` | "How does a user move through the product?" | The existing canvas: compose closure from the root (product-restricted candidates and the anchor chain, both in § Product Scope), playlist expansion, flows collapsible, visual node duplication for reuse. With no root resolved and no product named, the parentless flow/view roots |
 | **System** | `system` | "Which screens render this model? What does this endpoint feed?" | Direct render of `computeMapSubgraph`: all selected species as cards, cross-layer edges drawn, ELK-layered by species tier (views / api-endpoints / data-models) |
-| **Screens** | `screens` | "What is actually live, screen by screen?" | The app-side wall model (`lib/utils/screen-wall.ts`) over the kind's selection: one strip per flow in scope — the flows the Journey reaches first, in its order, then the rest in bundle order — each a row of frames in playlist order showing the lens platform's screenshot, or a ghost frame saying why there is none; sub-flows are jump tiles, branches thin markers, and views in no flow a final "Not in a flow" strip. Read-only: a frame opens the node panel. `get_map` serves the selection itself (every scoped flow and view, no edge) |
+| **Screens** | `screens` | "What is actually live, screen by screen?" | The app-side wall model (`lib/utils/screen-wall.ts`) over the kind's selection: one strip per flow in scope — the flows the Journey reaches first, in its order, then the rest in bundle order — each a row of frames in playlist order showing the lens slot's screenshot (a platform's, or one format of web's), or a ghost frame saying why there is none; sub-flows are jump tiles, branches thin markers, and views in no flow a final "Not in a flow" strip. Read-only: a frame opens the node panel. `get_map` serves the selection itself (every scoped flow and view, no edge) |
 
 **Renderer division of labor:** System is a *direct* projection render. Journey consumes the definition's root and species but owns its drawing logic (playlist ordering, expansion state, visual duplication of reused views) — renderer logic over a projection, exactly as `ReleaseCard` is renderer logic over `computeChangelog`. Delivery and Overview (vision.md § Core Product) are projections too, but render as a board and a dashboard rather than a canvas; Delivery's item semantics live with its implementation (`lib/utils/delivery.ts`), and the Overview's composition is specified in § Overview Composition below.
 

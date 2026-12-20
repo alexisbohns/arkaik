@@ -4,17 +4,17 @@ import type { KeyboardEvent } from "react";
 import { ExternalLinkIcon, HistoryIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
-  PLATFORM_ICONS,
   SPECIES_ICONS,
   STATUS_LABELS,
   STATUS_STYLES,
   SYSTEM_LAYER_STYLES,
+  wallSlotIcons,
 } from "@/components/graph/nodes/node-styles";
 import type { WallSelection } from "@/components/graph/nodes/wall-node-data";
 import { INSPECTOR_FOCUSABLE, SCREEN_INSPECTOR_ID } from "@/components/graph/nodes/wall-inspector";
 import { cn } from "@/lib/utils";
 import { inspectorRows, stripLinks, type InspectorTone } from "@/lib/utils/screen-inspector";
-import type { Wall } from "@/lib/utils/screen-wall";
+import { wallHasFormats, type Wall } from "@/lib/utils/screen-wall";
 
 export interface ScreenInspectorProps {
   wall: Wall;
@@ -39,10 +39,11 @@ const TOUCH_KINDS: Record<"api-endpoint" | "data-model", string> = {
 
 /**
  * The Screens map's quick inspector (docs/superpowers/specs/2026-11-11-screens-map-design.md
- * § Interaction): for the selected frame's view, one row per platform of the
- * wall (state, shot date, who recorded it, why it may be stale, how it went
- * live where the journal can tell), the strips it appears in, the endpoints and
- * data models it touches (the keyboard twin of the chips), and "Open panel".
+ * § Interaction): for the selected frame's view, one row per slot of the
+ * wall — a platform, or one format of web (state, shot date, who recorded it,
+ * why it may be stale, how it went live where the journal can tell), the
+ * strips it appears in, the endpoints and data models it touches (the keyboard
+ * twin of the chips), and "Open panel".
  *
  * A named region (`SCREEN_INSPECTOR_ID`): the selected frame controls and is
  * described by it, Tab from that frame enters it and Shift+Tab from its first
@@ -60,6 +61,8 @@ export function ScreenInspector({ wall, selection, onOpenPanel, onGoToStrip }: S
   const screen = wall.screens.get(selection.viewId);
   if (!screen) return null;
   const rows = inspectorRows(wall, screen);
+  const formats = wallHasFormats(wall);
+  const slotIcons = wallSlotIcons(formats);
   const { current, also } = stripLinks(wall, screen, selection.stripId);
 
   // Tab from the selected frame lands on the first control here (WallFrameNode);
@@ -108,14 +111,14 @@ export function ScreenInspector({ wall, selection, onOpenPanel, onGoToStrip }: S
         )}
       </header>
 
-      <ul aria-label="Platforms" className="flex flex-col gap-2">
+      <ul aria-label={formats ? "Screenshots" : "Platforms"} className="flex flex-col gap-2">
         {rows.map((row) => {
-          const PlatformIcon = PLATFORM_ICONS[row.platform];
+          const SlotIcon = slotIcons[row.slot];
           return (
-            <li key={row.platform} data-platform={row.platform} className="flex flex-col gap-1 rounded-lg border p-2">
+            <li key={row.slot} data-shot-slot={row.slot} className="flex flex-col gap-1 rounded-lg border p-2">
               <div className="flex items-center gap-2">
-                <PlatformIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="font-medium">{row.platformLabel}</span>
+                <SlotIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="font-medium">{row.slotLabel}</span>
                 {row.status && <span className="text-xs text-muted-foreground">{row.status}</span>}
                 <span className={cn("ml-auto rounded-md border px-1.5 py-0.5 text-xs font-medium", TONE_STYLES[row.tone])}>
                   {row.word}

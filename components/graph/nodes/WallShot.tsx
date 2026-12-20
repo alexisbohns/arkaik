@@ -11,13 +11,14 @@ import {
   ImageOffIcon,
   type LucideIcon,
 } from "lucide-react";
-import type { PlatformId } from "@/lib/config/platforms";
+import type { ShotSlotKey } from "@arkaik/schema";
 import type { StatusId } from "@/lib/config/statuses";
 import type { PlatformCell, ShotState, WallShot as WallShotValue } from "@/lib/utils/screen-wall";
-import { DEFAULT_ASPECT, LOD_ZOOM, clampAspect } from "@/lib/utils/screen-wall-layout";
+import { absentTitle, slotPlatformLabel } from "@/lib/utils/screen-inspector";
+import { LOD_ZOOM, clampAspect, defaultAspect } from "@/lib/utils/screen-wall-layout";
 import { cn } from "@/lib/utils";
 import { hasShotFailed, reportShotFailure, shotKey, subscribeShotFailures } from "@/components/maps/screens/aspect-cache";
-import { PLATFORM_ICONS, PLATFORM_LABELS, STATUS_ICONS, STATUS_LABELS, STATUS_STYLES } from "./node-styles";
+import { STATUS_ICONS, STATUS_LABELS, STATUS_STYLES } from "./node-styles";
 import type { AspectReport } from "./wall-node-data";
 
 /** The ghost's faint hatch: `currentColor`, drawn at 10% by the layer that carries it. */
@@ -52,11 +53,11 @@ function hostOf(shot: WallShotValue): string {
   }
 }
 
-function absentGhost(platform: PlatformId): Ghost {
+function absentGhost(slot: ShotSlotKey, icon: LucideIcon, cell: PlatformCell | undefined): Ghost {
   return {
-    icon: PLATFORM_ICONS[platform],
+    icon,
     iconClass: "text-muted-foreground",
-    title: `Not on ${PLATFORM_LABELS[platform]}`,
+    title: absentTitle(slot, cell),
     detail: null,
     tone: "absent",
   };
@@ -64,11 +65,12 @@ function absentGhost(platform: PlatformId): Ghost {
 
 /**
  * What a frame says when it cannot show a picture — the spec's ghost column,
- * word for word — or null when there is a picture to show.
+ * word for word — or null when there is a picture to show. A status line names
+ * the platform, which is what has one.
  */
-function ghostFor(cell: PlatformCell | undefined, platform: PlatformId, failed: boolean): Ghost | null {
-  const label = PLATFORM_LABELS[platform];
-  if (!cell || cell.state === "absent") return absentGhost(platform);
+function ghostFor(cell: PlatformCell | undefined, slot: ShotSlotKey, slotIcon: LucideIcon, failed: boolean): Ghost | null {
+  const label = slotPlatformLabel(slot);
+  if (!cell || cell.state === "absent") return absentGhost(slot, slotIcon, cell);
   const shot = cell.shot;
   if (shot && shot.form === "path") {
     return {
@@ -112,8 +114,10 @@ function ghostFor(cell: PlatformCell | undefined, platform: PlatformId, failed: 
 
 interface WallShotProps {
   viewId: string;
-  platform: PlatformId;
-  /** Undefined when the platform is outside the wall's menu: drawn as absent. */
+  slot: ShotSlotKey;
+  /** The slot's glyph on this wall (`wallSlotIcons`), for the absent ghost. */
+  slotIcon: LucideIcon;
+  /** Undefined when the slot is outside the wall's menu: drawn as absent. */
   cell: PlatformCell | undefined;
   width: number;
   height: number;
@@ -121,14 +125,14 @@ interface WallShotProps {
 }
 
 /**
- * One platform's picture inside a frame: the screenshot, or a ghost that says
+ * One slot's picture inside a frame: the screenshot, or a ghost that says
  * why there is none. The image is decorative (`alt=""`) — the frame's
  * `aria-label` carries the meaning — and is only ever mounted while the frame
  * is on screen (`onlyRenderVisibleElements`) and the camera is above
  * `LOD_ZOOM`; below it the box keeps the state's tint and glyph. A path is
  * never requested: it resolves against the page's own URL and would 404.
  */
-export function WallShot({ viewId, platform, cell, width, height, onAspect }: WallShotProps) {
+export function WallShot({ viewId, slot, slotIcon, cell, width, height, onAspect }: WallShotProps) {
   const detailed = useWallDetail();
   const shot = cell?.shot ?? null;
   // The shot's fingerprint: what its measured shape and its failure are kept
@@ -138,13 +142,13 @@ export function WallShot({ viewId, platform, cell, width, height, onAspect }: Wa
   const key = shot === null ? null : shotKey(shot);
   const failed = useSyncExternalStore(
     subscribeShotFailures,
-    () => key !== null && hasShotFailed(viewId, platform, key),
+    () => key !== null && hasShotFailed(viewId, slot, key),
     () => false,
   );
-  const ghost = ghostFor(cell, platform, failed);
+  const ghost = ghostFor(cell, slot, slotIcon, failed);
 
   if (ghost !== null || shot === null || cell === undefined) {
-    const shown = ghost ?? absentGhost(platform);
+    const shown = ghost ?? absentGhost(slot, slotIcon, cell);
     const Icon = shown.icon;
     return (
       <div
@@ -197,10 +201,10 @@ export function WallShot({ viewId, platform, cell, width, height, onAspect }: Wa
           onLoad={(event) => {
             const image = event.currentTarget;
             if (image.naturalWidth > 0 && image.naturalHeight > 0) {
-              onAspect(viewId, platform, shotKey(shot), image.naturalWidth / image.naturalHeight);
+              onAspect(viewId, slot, shotKey(shot), image.naturalWidth / image.naturalHeight);
             }
           }}
-          onError={() => reportShotFailure(viewId, platform, shotKey(shot))}
+          onError={() => reportShotFailure(viewId, slot, shotKey(shot))}
         />
       ) : (
         <div
@@ -275,7 +279,7 @@ function miniGhostClass(ghost: MiniGhost, status: StatusId | null): string {
 
 export interface WallMiniShotProps {
   viewId: string;
-  platform: PlatformId;
+  slot: ShotSlotKey;
   /** The row's cell; undefined reads as absent. */
   cell: PlatformCell | undefined;
   /** The row height (`sideGeometry`'s `rowHeight`). */
@@ -286,10 +290,10 @@ export interface WallMiniShotProps {
 }
 
 /**
- * One platform's picture in a side-by-side frame (spec § Layout, § Images).
+ * One slot's picture in a side-by-side frame (spec § Layout, § Images).
  *
  * Width = row height × the shot's own aspect once it has loaded (clamped, as
- * `sideGeometry` does), the platform default before that and for ghosts. The
+ * `sideGeometry` does), the slot's default before that and for ghosts. The
  * column was sized by the layout from the same measured aspect (through the
  * aspect cache), so a loaded mini fits it; `maxWidth` only guards the frame
  * between the load and the relayout. The state word sits beside the mini, so a
@@ -304,7 +308,7 @@ export interface WallMiniShotProps {
  */
 export const WallMiniShot = memo(function WallMiniShot({
   viewId,
-  platform,
+  slot,
   cell,
   height,
   maxWidth,
@@ -319,11 +323,11 @@ export const WallMiniShot = memo(function WallMiniShot({
   const key = shot === null ? null : shotKey(shot);
   const failed = useSyncExternalStore(
     subscribeShotFailures,
-    () => key !== null && hasShotFailed(viewId, platform, key),
+    () => key !== null && hasShotFailed(viewId, slot, key),
     () => false,
   );
   const ratio = key !== null && measured?.key === key ? measured.ratio : null;
-  const aspect = ratio === null ? DEFAULT_ASPECT[platform] : clampAspect(ratio);
+  const aspect = ratio === null ? defaultAspect(slot) : clampAspect(ratio);
   const width = Math.max(1, Math.min(maxWidth, Math.round(height * aspect)));
 
   if (shot !== null && shot.form !== "path" && !failed) {
@@ -353,9 +357,9 @@ export const WallMiniShot = memo(function WallMiniShot({
               if (naturalWidth <= 0 || naturalHeight <= 0) return;
               const next = naturalWidth / naturalHeight;
               setMeasured({ key: shotKey(shot), ratio: next });
-              onAspect(viewId, platform, shotKey(shot), next);
+              onAspect(viewId, slot, shotKey(shot), next);
             }}
-            onError={() => reportShotFailure(viewId, platform, shotKey(shot))}
+            onError={() => reportShotFailure(viewId, slot, shotKey(shot))}
           />
         )}
       </div>

@@ -2,9 +2,9 @@
 
 import { memo, useContext, type KeyboardEvent } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import type { PlatformId } from "@/lib/config/platforms";
+import type { ShotSlotKey } from "@arkaik/schema";
 import { cn } from "@/lib/utils";
-import { cellWord, type PlatformCell } from "@/lib/utils/screen-wall";
+import { cellWord, slotKeyLabel, wallHasFormats, type PlatformCell } from "@/lib/utils/screen-wall";
 import {
   CAPTION_GAP,
   CAPTION_H,
@@ -15,9 +15,9 @@ import {
   SIDE_WORD_GAP,
   SIDE_WORD_W,
 } from "@/lib/utils/screen-wall-layout";
-import { TOUCH_TRUNK_X } from "@/lib/utils/screen-inspector";
+import { TOUCH_TRUNK_X, screenStateLine, spokenCell, spokenRow } from "@/lib/utils/screen-inspector";
 import { formatShotDate } from "@/lib/utils/screenshot-ops";
-import { PLATFORM_ICONS, PLATFORM_LABELS, STATUS_LABELS, STATUS_STYLES } from "./node-styles";
+import { STATUS_STYLES, wallSlotIcons } from "./node-styles";
 import { INSPECTOR_FOCUSABLE, WallInspectorContext } from "./wall-inspector";
 import type { WallFrameData } from "./wall-node-data";
 import { WallMiniShot, WallShot, useWallDetail } from "./WallShot";
@@ -29,18 +29,6 @@ const ARROW_DIRECTIONS: Readonly<Record<string, "left" | "right" | "up" | "down"
   ArrowUp: "up",
   ArrowDown: "down",
 };
-
-/** "live, shot current, 11/3/2026" — one platform's reading, for the frame's accessible name. */
-function cellPhrase(cell: PlatformCell | undefined): string {
-  if (!cell || cell.state === "absent") return "not on this platform";
-  const date = cell.shot?.ts ? formatShotDate(cell.shot.ts) : undefined;
-  const dated = (text: string) => (date ? `${text}, ${date}` : text);
-  if (cell.state === "live-current") return dated("live, shot current");
-  if (cell.state === "live-stale") return dated("live, shot may be stale");
-  if (cell.state === "live-no-shot") return "live, no shot yet";
-  const status = cell.status === null ? "no status" : STATUS_LABELS[cell.status].toLowerCase();
-  return cell.shot ? `${status}, has a shot` : status;
-}
 
 /** Ends a clause with a full stop unless it already ends in punctuation ("Has a streak?"). */
 function sentence(text: string): string {
@@ -91,21 +79,6 @@ function sideWordClass(cell: PlatformCell | undefined): string {
   }
 }
 
-/** One platform's state as the frame's accessible description reads it. */
-function sideSpokenWord(cell: PlatformCell | undefined): string {
-  if (!cell || cell.state === "absent") return "not on this platform";
-  switch (cell.state) {
-    case "live-current":
-      return "live";
-    case "live-stale":
-      return "stale";
-    case "live-no-shot":
-      return "live, no shot yet";
-    case "not-live":
-      return cell.status === null ? "no status" : cellWord(cell).toLowerCase();
-  }
-}
-
 /** The frame's subject, as both lenses open their label: "Check-in sheet, Daily check-in[, in Yes of Has a streak?]." */
 function frameSubject(data: Pick<WallFrameData, "screen" | "stripTitle" | "armContext">): string {
   const { screen, stripTitle, armContext } = data;
@@ -115,37 +88,19 @@ function frameSubject(data: Pick<WallFrameData, "screen" | "stripTitle" | "armCo
 /** "Check-in sheet, Daily check-in. Web: stale. iOS: live. Android: not on this platform." (spec § Accessibility). */
 function sideAriaLabel(data: WallFrameData): string {
   const subject = frameSubject(data);
-  const rows = data.platforms.map(
-    (platform) => `${PLATFORM_LABELS[platform]}: ${sideSpokenWord(data.screen.cells[platform])}.`,
-  );
+  const rows = data.slots.map((slot) => spokenRow(slot, data.screen.cells[slot], data.multiPlatform));
   return [subject, ...rows].join(" ");
 }
 
-/** The caption's state line side by side, in the strip header's grammar: "2/3 live · 1 stale". */
-function sideStateLine(data: WallFrameData): string {
-  let on = 0;
-  let live = 0;
-  let stale = 0;
-  let noShot = 0;
-  for (const platform of data.platforms) {
-    const cell = data.screen.cells[platform];
-    if (!cell || cell.state === "absent") continue;
-    on += 1;
-    if (cell.state === "live-current" || cell.state === "live-stale" || cell.state === "live-no-shot") live += 1;
-    if (cell.state === "live-stale") stale += 1;
-    if (cell.state === "live-no-shot") noShot += 1;
-  }
-  return `${live}/${on} live` + (stale > 0 ? ` · ${stale} stale` : "") + (noShot > 0 ? ` · ${noShot} without a shot` : "");
-}
-
 /**
- * The side-by-side box (spec § Layout): one row per platform of the scope —
- * platform tag, mini, one-word state. Rows share FRAME_H with SIDE_ROW_GAP
+ * The side-by-side box (spec § Layout): one row per slot of the wall — slot
+ * tag, mini, one-word state. Rows share FRAME_H with SIDE_ROW_GAP
  * between them; the mini column is what the layout left between the tag and
  * the word, so the box is exactly `data.shotWidth` wide.
  */
 function WallSideBox({ data }: { data: WallFrameData }) {
-  const rows = Math.max(data.platforms.length, 1);
+  const rows = Math.max(data.slots.length, 1);
+  const slotIcons = wallSlotIcons(wallHasFormats(data));
   const rowHeight = (FRAME_H - (rows - 1) * SIDE_ROW_GAP) / rows;
   const column = Math.max(data.shotWidth - SIDE_TAG_W - SIDE_TAG_GAP - SIDE_WORD_GAP - SIDE_WORD_W, 1);
 
@@ -155,29 +110,29 @@ function WallSideBox({ data }: { data: WallFrameData }) {
       style={{ width: data.shotWidth, height: FRAME_H, rowGap: SIDE_ROW_GAP }}
       data-side-box=""
     >
-      {data.platforms.map((platform) => {
-        const cell = data.screen.cells[platform];
+      {data.slots.map((slot) => {
+        const cell = data.screen.cells[slot];
         const word = cell ? cellWord(cell) : "Absent";
-        const faded = data.dimmedRows.includes(platform);
-        const PlatformIcon = PLATFORM_ICONS[platform];
+        const faded = data.dimmedRows.includes(slot);
+        const SlotIcon = slotIcons[slot];
         return (
           <div
-            key={platform}
+            key={slot}
             className={cn(
               "flex items-center transition-opacity duration-200 motion-reduce:transition-none",
               faded && "opacity-35",
             )}
             style={{ height: rowHeight }}
-            data-platform={platform}
+            data-shot-slot={slot}
             data-word={word}
             data-row-dimmed={faded ? "true" : "false"}
           >
             <span
               className="flex shrink-0 items-center justify-center text-muted-foreground"
               style={{ width: SIDE_TAG_W }}
-              title={PLATFORM_LABELS[platform]}
+              title={slotKeyLabel(slot, data.multiPlatform)}
             >
-              <PlatformIcon aria-hidden className="size-3.5" />
+              <SlotIcon aria-hidden className="size-3.5" />
             </span>
             <div
               className="flex shrink-0 items-center"
@@ -185,7 +140,7 @@ function WallSideBox({ data }: { data: WallFrameData }) {
             >
               <WallMiniShot
                 viewId={data.viewId}
-                platform={platform}
+                slot={slot}
                 cell={cell}
                 height={rowHeight}
                 maxWidth={column}
@@ -206,7 +161,7 @@ function WallSideBox({ data }: { data: WallFrameData }) {
 }
 
 /**
- * One screen on the wall: the lens platform's shot (or its ghost) at the
+ * One screen on the wall: the lens slot's shot (or its ghost) at the
  * frame's own proportions, captioned with the view's title and the state word.
  *
  * The whole frame is the control — `role="button"`, in the layout's reading
@@ -222,20 +177,20 @@ function WallSideBox({ data }: { data: WallFrameData }) {
 function WallFrameNodeComponent({ data }: NodeProps<Node<WallFrameData, "wallFrame">>) {
   const { frameId, viewId, stripId, screen, lens, shotWidth, onActivate, onAspect } = data;
   const detailed = useWallDetail();
-  // One platform per frame, or null side by side: the side box draws every
-  // row of the scope itself (`WallSideBox`), so nothing below indexes a cell
-  // by a lens that is not a platform.
-  const platform: PlatformId | null = lens === "side" ? null : lens;
-  const cell = platform === null ? undefined : screen.cells[platform];
+  // One slot per frame, or null side by side: the side box draws every row of
+  // the wall itself (`WallSideBox`), so nothing below indexes a cell by a lens
+  // that is not a slot.
+  const slot: ShotSlotKey | null = lens === "side" ? null : lens;
+  const cell = slot === null ? undefined : screen.cells[slot];
   const date = cell?.shot?.ts ? formatShotDate(cell.shot.ts) : undefined;
   const word = cell ? cellWord(cell) : "Absent";
 
   const where = frameSubject(data);
   const label =
-    platform === null
+    slot === null
       ? sideAriaLabel(data)
-      : `${where} ${sentence(`${PLATFORM_LABELS[platform]}: ${cellPhrase(cell)}`)}`;
-  const stateLine = platform === null ? sideStateLine(data) : date && cell?.shot ? `${word} · ${date}` : word;
+      : `${where} ${sentence(spokenCell(slot, cell, data.multiPlatform))}`;
+  const stateLine = slot === null ? screenStateLine(screen, data.slots) : date && cell?.shot ? `${word} · ${date}` : word;
 
   // The selected frame is wired to the inspector while it shows: it controls
   // and is described by that region, and Tab moves straight into it (it sits
@@ -284,13 +239,14 @@ function WallFrameNodeComponent({ data }: NodeProps<Node<WallFrameData, "wallFra
           data.selected && "ring-2 ring-primary ring-offset-4 ring-offset-background",
         )}
       >
-        {platform === null ? (
+        {slot === null ? (
           <WallSideBox data={data} />
         ) : (
           <div className="shrink-0 rounded-md shadow-sm transition-shadow group-hover/wall-frame:shadow-md">
             <WallShot
               viewId={viewId}
-              platform={platform}
+              slot={slot}
+              slotIcon={wallSlotIcons(wallHasFormats(data))[slot]}
               cell={cell}
               width={shotWidth}
               height={FRAME_H}
