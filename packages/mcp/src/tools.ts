@@ -188,6 +188,30 @@ function optionalFormat(args: Record<string, unknown>): { format?: FormatId } {
 }
 
 /**
+ * Refuse to report a format slot as written when the store's events do not say
+ * so. A deployment from before web formats drops `format` from the op and
+ * writes the plain web slot, while the node computed here shows the format
+ * filled; the events a hosted project returns are the server's own. The file
+ * store writes the events it returns, so it always passes.
+ */
+function requireFormatHonoured(events: readonly JournalEvent[], nodeId: string, format: FormatId | undefined): void {
+  if (format === undefined) return;
+  const written = events.filter(
+    (event) => (event.type === "screenshot.recorded" || event.type === "screenshot.removed") && event.node_id === nodeId && event.platform === "web",
+  );
+  if (written.some((event) => event.format === format)) return;
+  if (written.length > 0) {
+    throw new ToolError(
+      `This deployment predates web formats: it ignored format "${format}", and the plain web screenshot of ${nodeId} was changed instead. Update the app, then check that screenshot.`,
+      { events: written },
+    );
+  }
+  throw new ToolError(
+    `The server wrote nothing for format "${format}" of ${nodeId}: either someone else just made the same change, or this deployment predates web formats and needs an update. Read the node again before relying on that screenshot.`,
+  );
+}
+
+/**
  * Upload a local image into the hosted project's private bucket and return its
  * authenticated URL (spec 2026-12-19). Refused in repo mode, where a
  * screenshot is a relative path next to the bundle and nothing is uploaded.
@@ -711,6 +735,7 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
       }
       const result = await ctx.store.persist(graph, { nodes: outcome.nodes, edges: outcome.edges, ops }, outcome.eventInputs);
       const { warnings, events } = unwrap(result);
+      requireFormatHonoured(events, nodeId, format.format);
       return { node, events, warnings };
     },
   );
@@ -741,6 +766,7 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
       if (outcome.eventInputs.length === 0) return { node, events: [], note: "No-op — the slot was already empty." };
       const result = await ctx.store.persist(graph, { nodes: outcome.nodes, edges: outcome.edges, ops }, outcome.eventInputs);
       const { warnings, events } = unwrap(result);
+      requireFormatHonoured(events, nodeId, format.format);
       return { node, events, warnings };
     },
   );

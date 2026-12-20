@@ -161,11 +161,24 @@ function startStubServer(state) {
         }
         // Mirror the server: apply nothing here, just acknowledge. The tools'
         // own result shape comes from their local applyOps.
+        // A screenshot op answers with the event the server would derive:
+        // `ignoresFormats` plays a deployment from before web formats, which
+        // drops the field; `writesNothing` one whose slot already matched.
+        const shots = parsed.ops.filter((op) => op.op === "record_screenshot" || op.op === "remove_screenshot").map((op) => ({
+          id: "01KN44ARM0JH4YFMX52BGKNPKY",
+          ts: "2026-01-01T00:00:00.000Z",
+          actor: "arkaik-agent",
+          type: op.op === "record_screenshot" ? "screenshot.recorded" : "screenshot.removed",
+          node_id: op.node_id,
+          platform: op.platform,
+          ...(op.format !== undefined && !state.ignoresFormats ? { format: op.format } : {}),
+          ...(op.op === "record_screenshot" ? { source: op.source, form: op.form, url: op.value } : {}),
+        }));
         return json(200, {
           version: "2",
           nodes: state.bundle.nodes,
           edges: state.bundle.edges,
-          events: [{ id: "01KN44ARM0JH4YFMX52BGKNPKZ", ts: "2026-01-01T00:00:00.000Z", actor: "arkaik-agent", type: "node.created", node_id: "V-new", species: "view", title: "New" }],
+          events: state.writesNothing ? [] : shots.length > 0 ? shots : [{ id: "01KN44ARM0JH4YFMX52BGKNPKZ", ts: "2026-01-01T00:00:00.000Z", actor: "arkaik-agent", type: "node.created", node_id: "V-new", species: "view", title: "New" }],
           warnings: [],
         });
       });
@@ -822,6 +835,50 @@ async function main() {
       JSON.stringify({ uploads: state.uploads.length, ops: state.receivedOps, text: misplacedText }),
     );
     check("without a format the recorded op carries no format key", recordedOps.length === 1 && !("format" in recordedOps[0]), JSON.stringify(recordedOps));
+
+    // --- A deployment from before web formats ------------------------------
+    // It ignores `format` and writes the PLAIN web slot, so the answer has to
+    // come from the server's own events, never from the local outcome.
+    const servedBundle = state.bundle;
+    state.bundle = makeBundle();
+    state.bundle.nodes[0].metadata = {
+      platformScreenshots: { web: "https://x.test/w.png" },
+      webFormatScreenshots: { desktop: "https://x.test/d.png" },
+    };
+    const formatCalls = [
+      ["record_screenshot", { node_id: "V-home", platform: "web", format: "mobile", form: "url", value: "https://x.test/m.png" }],
+      ["remove_screenshot", { node_id: "V-home", platform: "web", format: "desktop" }],
+    ];
+    const shotCall = async (name, args) => {
+      const { responses } = await rpc(remoteEnv, [], [initialize, call(50, name, args)]);
+      return { failed: isError(responses, 50), text: responses.find((r) => r.id === 50)?.result?.content?.[0]?.text ?? "" };
+    };
+    for (const [name, args] of formatCalls) {
+      const honoured = await shotCall(name, args);
+      check(`${name}: a server that honours the format is a success`, !honoured.failed && JSON.parse(honoured.text).events[0].format === args.format, honoured.text);
+
+      state.ignoresFormats = true;
+      const ignored = await shotCall(name, args);
+      const { format: _format, ...plainArgs } = args;
+      const plain = await shotCall(name, plainArgs);
+      state.ignoresFormats = false;
+      check(
+        `${name}: a server that ignores the format is a tool error naming the plain web screenshot`,
+        ignored.failed && /predates web formats/.test(ignored.text) && /plain web screenshot of V-home was changed instead/.test(ignored.text),
+        ignored.text,
+      );
+      check(`${name}: without a format the same old server is a success`, !plain.failed, plain.text);
+
+      state.writesNothing = true;
+      const silent = await shotCall(name, args);
+      state.writesNothing = false;
+      check(
+        `${name}: a server that wrote nothing for the format is a tool error that claims no change`,
+        silent.failed && /wrote nothing/.test(silent.text) && !/was changed instead/.test(silent.text),
+        silent.text,
+      );
+    }
+    state.bundle = servedBundle;
 
     state.uploads.length = 0;
     const both = await rpc(remoteEnv, [], [initialize, call(42, "record_screenshot", { node_id: "V-home", platform: "web", file: pngPath, form: "url", value: "https://x.test/a.png" })]);
