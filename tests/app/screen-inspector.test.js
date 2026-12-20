@@ -21,8 +21,9 @@ const {
   proofLine,
   inspectorRows,
   screenStateLine,
-  absentPhrase,
+  absentTitle,
   spokenRow,
+  spokenCell,
   stripLinks,
   frameInStrip,
   frameBoxOf,
@@ -66,7 +67,7 @@ function test(name, fn) {
 const day = (ts) => formatShotDate(ts);
 
 function cell(slot, state, overrides = {}) {
-  return { platform: slot.split(":")[0], slot, state, status: null, shot: null, staleBecause: [], proof: null, ...overrides };
+  return { platform: slot.split(":")[0], slot, state, status: null, shot: null, staleBecause: [], proof: null, absence: state === "absent" ? "off-platform" : null, ...overrides };
 }
 function shot(source, ts, overrides = {}) {
   return { value: "data:image/png;base64,AA==", form: "data", source, ts, commit: null, ...overrides };
@@ -239,17 +240,43 @@ test("the caption leaves out a platform whose every slot is absent, and counts o
   assert.equal(screenStateLine({ ...screenA, cells: half }, webWall.slots), "1/1 live · 1 without a shot");
 });
 
-test("spoken rows use the slot's label, and say which way a cell is absent", () => {
-  assert.equal(absentPhrase("web:desktop"), "not kept in this format");
-  assert.equal(absentPhrase("web"), "not on this platform");
+test("spoken rows use the slot's label", () => {
   assert.equal(spokenRow("web:mobile", webCells["web:mobile"], false), "Mobile: live.");
   assert.equal(spokenRow("web:desktop", webCells["web:desktop"], true), "Web desktop: live, no shot yet.");
-  assert.equal(spokenRow("web:desktop", cell("web:desktop", "absent"), false), "Desktop: not kept in this format.");
-  assert.equal(spokenRow("ios", cell("ios", "absent"), true), "iOS: not on this platform.");
-  assert.equal(spokenRow("ios", undefined, true), "iOS: not on this platform.");
   assert.equal(spokenRow("ios", screenA.cells.ios, true), "iOS: stale.");
   assert.equal(spokenRow("android", screenA.cells.android, true), "Android: development.");
   assert.equal(spokenRow("web", cell("web", "not-live"), true), "Web: no status.");
+});
+
+// [what, slot, the cell's absence, side-row and frame words, ghost title]
+const ABSENCES = [
+  ["off the platform, plain web", "web", "off-platform", "Web: not on this platform", "Not on Web"],
+  ["off the platform, a web format", "web:mobile", "off-platform", "Web mobile: not on this platform", "Not on Web"],
+  ["off the platform, iOS", "ios", "off-platform", "iOS: not on this platform", "Not on iOS"],
+  ["on web, a format the view does not keep", "web:desktop", "no-format", "Web desktop: not kept in this format", "Not kept in this format"],
+  ["on web, plain web of a view kept by format", "web", "by-format", "Web: kept by format", "Kept by format"],
+];
+for (const [what, slot, absence, spoken, title] of ABSENCES) {
+  test(`an absent cell says why, side by side, alone and as a ghost: ${what}`, () => {
+    const absent = cell(slot, "absent", { absence, status: "live" });
+    assert.equal(spokenRow(slot, absent, true), `${spoken}.`);
+    assert.equal(spokenCell(slot, absent, true), spoken);
+    assert.equal(absentTitle(slot, absent), title);
+  });
+}
+
+test("a slot with no cell reads as off the platform", () => {
+  assert.equal(spokenRow("ios", undefined, true), "iOS: not on this platform.");
+  assert.equal(spokenCell("ios", undefined, true), "iOS: not on this platform");
+  assert.equal(absentTitle("ios", undefined), "Not on iOS");
+});
+
+test("a lone frame's reading: the state, its shot and its date", () => {
+  assert.equal(spokenCell("web", screenA.cells.web, true), `Web: live, shot current, ${day(T1)}`);
+  assert.equal(spokenCell("ios", screenA.cells.ios, true), `iOS: live, shot may be stale, ${day(T1)}`);
+  assert.equal(spokenCell("web:desktop", webCells["web:desktop"], false), "Desktop: live, no shot yet");
+  assert.equal(spokenCell("android", screenA.cells.android, true), "Android: development, has a shot");
+  assert.equal(spokenCell("web", cell("web", "not-live"), true), "Web: no status");
 });
 
 test("strip links: the strip it was selected in, then the others in strip order", () => {

@@ -6,6 +6,7 @@ import type { RefType } from "@/lib/data/types";
 import type { DecisionStatusId } from "@/lib/config/decision-statuses";
 import type { LucideIcon } from "lucide-react";
 import {
+  Globe,
   Monitor,
   Smartphone,
   Apple,
@@ -72,6 +73,14 @@ export const SLOT_ICONS: Record<ShotSlotKey, LucideIcon> = {
   "web:mobile": FORMAT_ICONS.mobile,
   "web:desktop": FORMAT_ICONS.desktop,
 };
+
+/** On a wall with formats, plain web sits beside desktop web: it takes the globe, so the monitor means desktop alone. */
+const FORMAT_WALL_ICONS: Record<ShotSlotKey, LucideIcon> = { ...SLOT_ICONS, web: Globe };
+
+/** The Screens map's slot glyphs, for a wall that shows web by format (`wallHasFormats`) or not. */
+export function wallSlotIcons(hasFormats: boolean): Record<ShotSlotKey, LucideIcon> {
+  return hasFormats ? FORMAT_WALL_ICONS : SLOT_ICONS;
+}
 
 /**
  * The canvas species glyphs, kept exported under their historical name.

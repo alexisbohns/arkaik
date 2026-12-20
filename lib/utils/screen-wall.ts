@@ -47,8 +47,15 @@ export type ShotState =
   | "live-current" // live, a shot, not stale
   | "live-stale" // live, a shot, stale            (a gap)
   | "live-no-shot" // live, no shot                  (a gap)
-  | "not-live" // on the platform, status is not live (or none)
-  | "absent"; // not on this platform
+  | "not-live" // a slot the view keeps, its platform's status is not live (or none)
+  | "absent"; // not a slot the view keeps (`AbsenceReason` says why)
+
+/**
+ * Why a cell is absent: the view is not on the slot's platform at all; it is
+ * on web, in a product that does not keep this format; or it is on web and
+ * kept by format, so the plain web slot is not one of its own.
+ */
+export type AbsenceReason = "off-platform" | "no-format" | "by-format";
 
 export type ShotForm = "url" | "data" | "path";
 
@@ -86,6 +93,8 @@ export interface PlatformCell {
   /** The slot this cell is: `platform`, or `web:<format>`. */
   slot: ShotSlotKey;
   state: ShotState;
+  /** Set exactly when `state` is "absent". */
+  absence: AbsenceReason | null;
   /** Effective status — the platform's, shared by every slot of it; null when the platform is listed but nothing gives it one. */
   status: StatusId | null;
   /** Present whenever the slot holds a value, whatever the state. */
@@ -418,13 +427,22 @@ function buildScreens(
     // answer as the whole snapshot, without scanning it once per view.
     const statuses = getEffectivePlatformStatuses(viewNode, covering, coversByTarget.get(viewNode.id) ?? []);
     // The slots the view is expected to have a shot in, under its own product.
-    const expected = new Set<ShotSlotKey>(shotSlotsOf(viewNode, scopedProduct(viewNode, input.scope)).map(slotKeyOf));
+    const own = shotSlotsOf(viewNode, scopedProduct(viewNode, input.scope));
+    const expected = new Set<ShotSlotKey>(own.map(slotKeyOf));
+    // The same answer by platform: the view's effective platforms.
+    const onPlatforms = new Set<PlatformId>(own.map((slot) => slot.platform));
     const cells: Partial<Record<ShotSlotKey, PlatformCell>> = {};
     for (const key of slots) {
       const slot = parseSlotKey(key);
       if (!slot) continue;
       cells[key] = cellOf(viewNode, slot, {
-        on: expected.has(key),
+        absence: expected.has(key)
+          ? null
+          : !onPlatforms.has(slot.platform)
+            ? "off-platform"
+            : slot.format === null
+              ? "by-format"
+              : "no-format",
         status: statuses[slot.platform] ?? null,
         related: stalenessRelatedIds(covering, slot.platform),
         deciding: covering.filter((ac) => resolvePlatformStatus(ac, slot.platform) === "live").map((ac) => ac.id),
@@ -544,8 +562,8 @@ function indexCovering(
 }
 
 interface CellContext {
-  /** The slot is in `shotSlotsOf(view, scopedProduct(view, scope))`. */
-  on: boolean;
+  /** null when the slot is in `shotSlotsOf(view, scopedProduct(view, scope))`; else why it is not. */
+  absence: AbsenceReason | null;
   status: StatusId | null;
   /** The covering acceptances that list the platform. */
   related: readonly string[];
@@ -569,14 +587,14 @@ function slotMetaOf(viewNode: DataNode, slot: ShotSlot): PlatformScreenshotMeta 
  * a shot stale and the live proof are the platform's.
  */
 function cellOf(viewNode: DataNode, slot: ShotSlot, context: CellContext): PlatformCell {
-  const { on, status, related, deciding, journal } = context;
+  const { absence, status, related, deciding, journal } = context;
   const { platform } = slot;
   const value = shotAt(viewNode, slot);
   const meta = slotMetaOf(viewNode, slot);
   const shot = value !== undefined ? shotOf(value, meta) : null;
-  const base = { platform, slot: slotKeyOf(slot), status, shot, staleBecause: [] as StaleReason[], proof: null };
+  const base = { platform, slot: slotKeyOf(slot), absence, status, shot, staleBecause: [] as StaleReason[], proof: null };
 
-  if (!on) return { ...base, state: "absent" };
+  if (absence !== null) return { ...base, state: "absent" };
   if (status !== "live") return { ...base, state: "not-live" };
 
   const proof = proofOf(viewNode.id, deciding, platform, journal);
@@ -706,7 +724,7 @@ export function lensSlots(wall: Wall, lens: WallLens): ShotSlotKey[] {
 }
 
 /** Whether the wall shows web by format: any slot is one. */
-export function wallHasFormats(wall: Wall): boolean {
+export function wallHasFormats(wall: { slots: readonly ShotSlotKey[] }): boolean {
   return wall.slots.some((key) => (parseSlotKey(key)?.format ?? null) !== null);
 }
 

@@ -526,19 +526,19 @@ const JEU = { id: "jeu", title: "Jeu", platforms: ["web"], web_formats: FORMATS_
 const DOCS = { id: "docs", title: "Docs", platforms: ["web"] };
 const GAME = { id: "game", title: "Game", platforms: ["web", "ios"], web_formats: FORMATS_BOTH };
 const fmtShots = (shots, metas) => ({ webFormatScreenshots: shots, webFormatScreenshotMeta: metas });
-const mobileMeta = (ts) => ({ ts, source: "manual", form: "url" });
+const shotMeta = (ts) => ({ ts, source: "manual", form: "url" });
 
 // V-live: live on web at T0, only a current mobile shot (T1).
 // V-merge: both shots filed (mobile T1, desktop T3) and a merge at T2.
 // V-bare: no shot at all, and an unfiled plain web shot.
 const SLOT_NODES = [
   flow("F-slots", "Slots", [V("V-live"), V("V-merge"), V("V-bare")], "jeu"),
-  view("V-live", "Live", { platforms: ["web"], metadata: { product: "jeu", ...fmtShots({ mobile: "https://x/live-m.png" }, { mobile: mobileMeta(T1) }) } }),
+  view("V-live", "Live", { platforms: ["web"], metadata: { product: "jeu", ...fmtShots({ mobile: "https://x/live-m.png" }, { mobile: shotMeta(T1) }) } }),
   view("V-merge", "Merge", {
     platforms: ["web"],
     metadata: {
       product: "jeu",
-      ...fmtShots({ mobile: "https://x/merge-m.png", desktop: "https://x/merge-d.png" }, { mobile: mobileMeta(T1), desktop: mobileMeta(T3) }),
+      ...fmtShots({ mobile: "https://x/merge-m.png", desktop: "https://x/merge-d.png" }, { mobile: shotMeta(T1), desktop: shotMeta(T3) }),
     },
   }),
   view("V-bare", "Bare", { platforms: ["web"], metadata: { product: "jeu", platformScreenshots: { web: "https://x/bare-plain.png" } } }),
@@ -596,6 +596,18 @@ const SLOT_EVENTS = [
       resolveLens("web:desktop", wall) === "web:desktop" && resolveLens("side", wall) === "side");
   const oneFormat = wallOf({ nodes: SLOT_NODES, products: [{ ...JEU, web_formats: ["desktop"] }], productId: null, root: null });
   check("resolveLens: one slot is that slot, whatever is stored", same(oneFormat.slots, ["web:desktop"]) && resolveLens("side", oneFormat) === "web:desktop");
+  check("resolveLens: a stored format the wall lacks falls back to the one it has", resolveLens("web:mobile", oneFormat) === "web:desktop");
+
+  const junk = (id, meta) => view(id, id, { platforms: ["web"], metadata: { product: "jeu", ...fmtShots({ mobile: `https://x/${id}.png` }, meta) } });
+  const junkWall = wallOf({
+    nodes: [junk("V-string", "junk"), junk("V-array", { mobile: [T1, "manual"] })],
+    events: SLOT_EVENTS, products: [JEU], productId: null, root: null,
+  });
+  check("a malformed webFormatScreenshotMeta never throws: the shot stands, with no provenance",
+    ["V-string", "V-array"].every((id) => {
+      const { shot } = junkWall.screens.get(id).cells["web:mobile"];
+      return shot?.value === `https://x/${id}.png` && shot.source === null && shot.ts === null;
+    }));
 }
 
 {
@@ -612,6 +624,19 @@ const SLOT_EVENTS = [
   check("All products: each view is absent in the other product's slots",
     same(states("V-doc"), ["live-current", "absent", "absent"]) && same(states("V-jeu"), ["absent", "live-no-shot", "live-no-shot"]),
     show([states("V-doc"), states("V-jeu")]));
+  const absences = (w, viewId) => w.slots.map((slot) => w.screens.get(viewId).cells[slot].absence);
+  check("All products: an absent cell says why — web is kept by format, or the format is not kept",
+    same(absences(all, "V-jeu"), ["by-format", null, null]) && same(absences(all, "V-doc"), [null, "no-format", "no-format"]),
+    show([absences(all, "V-jeu"), absences(all, "V-doc")]));
+  const mixedAll = wallOf({
+    nodes: [...nodes, view("V-phone", "Phone", { platforms: ["ios"], metadata: { product: "game" } })],
+    products: [JEU, DOCS, GAME], productId: null, root: null,
+  });
+  check("All products: a view off web is off the platform in every web slot, plain and format alike",
+    same(mixedAll.slots, ["web", "web:mobile", "web:desktop", "ios"]) &&
+      same(absences(mixedAll, "V-phone"), ["off-platform", "off-platform", "off-platform", null]) &&
+      same(absences(mixedAll, "V-jeu"), ["by-format", null, null, "off-platform"]),
+    show([mixedAll.slots, absences(mixedAll, "V-phone"), absences(mixedAll, "V-jeu")]));
   check("All products: an absent cell still carries the shot its slot holds",
     all.screens.get("V-jeu").cells.web.state === "absent" && all.screens.get("V-jeu").cells.web.shot?.value === "https://x/jeu-plain.png");
   check("All products: anyShot reads that carried shot, as it always has", all.anyShot === true);
@@ -634,8 +659,8 @@ const SLOT_EVENTS = [
       metadata: {
         product: "game",
         platformScreenshots: { ios: "https://x/both-i.png" },
-        platformScreenshotMeta: { ios: mobileMeta(T2) },
-        ...fmtShots({ mobile: "https://x/both-m.png" }, { mobile: mobileMeta(T1) }),
+        platformScreenshotMeta: { ios: shotMeta(T2) },
+        ...fmtShots({ mobile: "https://x/both-m.png" }, { mobile: shotMeta(T1) }),
       },
     }),
     view("V-ios", "Ios", { platforms: ["ios"], metadata: { product: "game" } }),
@@ -684,6 +709,8 @@ const SLOT_EVENTS = [
     wallOf({ nodes: COUNT_NODES, products: [{ id: "app", platforms: ["ios", "android"] }], productId: "app" }),
     wallOf({ nodes: COUNT_NODES, products: [{ id: "app", platforms: [] }], productId: "app" }),
   ];
+  check("every project without formats: an absent cell is always off the platform", walls.every((w) =>
+    [...w.screens.values()].every((screen) => Object.values(screen.cells).every((c) => c.absence === (c.state === "absent" ? "off-platform" : null)))));
   check("every project without formats: slots equal platforms, and cells are keyed by platform", walls.every((w) => same(w.slots, w.platforms) &&
     [...w.screens.values()].every((screen) => same(Object.keys(screen.cells), w.platforms) && Object.entries(screen.cells).every(([key, c]) => c.slot === key && c.platform === key))));
 }
@@ -1059,7 +1086,7 @@ const EQUIV_EXPECTED = {
     flow("F-game", "Game", [V("V-both")], "game"),
     view("V-both", "Both", {
       platforms: ["web", "ios"],
-      metadata: { product: "game", ...fmtShots({ mobile: "https://x/m.png", desktop: "https://x/d.png" }, { mobile: mobileMeta(T1), desktop: mobileMeta(T1) }) },
+      metadata: { product: "game", ...fmtShots({ mobile: "https://x/m.png", desktop: "https://x/d.png" }, { mobile: shotMeta(T1), desktop: shotMeta(T1) }) },
     }),
   ];
   const mixed = wallOf({ nodes, products: [GAME], productId: "game", root: null });

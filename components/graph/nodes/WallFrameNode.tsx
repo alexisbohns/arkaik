@@ -4,7 +4,7 @@ import { memo, useContext, type KeyboardEvent } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { ShotSlotKey } from "@arkaik/schema";
 import { cn } from "@/lib/utils";
-import { cellWord, slotKeyLabel, type PlatformCell } from "@/lib/utils/screen-wall";
+import { cellWord, slotKeyLabel, wallHasFormats, type PlatformCell } from "@/lib/utils/screen-wall";
 import {
   CAPTION_GAP,
   CAPTION_H,
@@ -15,9 +15,9 @@ import {
   SIDE_WORD_GAP,
   SIDE_WORD_W,
 } from "@/lib/utils/screen-wall-layout";
-import { TOUCH_TRUNK_X, absentPhrase, screenStateLine, spokenRow } from "@/lib/utils/screen-inspector";
+import { TOUCH_TRUNK_X, screenStateLine, spokenCell, spokenRow } from "@/lib/utils/screen-inspector";
 import { formatShotDate } from "@/lib/utils/screenshot-ops";
-import { SLOT_ICONS, STATUS_LABELS, STATUS_STYLES } from "./node-styles";
+import { STATUS_STYLES, wallSlotIcons } from "./node-styles";
 import { INSPECTOR_FOCUSABLE, WallInspectorContext } from "./wall-inspector";
 import type { WallFrameData } from "./wall-node-data";
 import { WallMiniShot, WallShot, useWallDetail } from "./WallShot";
@@ -29,18 +29,6 @@ const ARROW_DIRECTIONS: Readonly<Record<string, "left" | "right" | "up" | "down"
   ArrowUp: "up",
   ArrowDown: "down",
 };
-
-/** "live, shot current, 11/3/2026" — one slot's reading, for the frame's accessible name. */
-function cellPhrase(slot: ShotSlotKey, cell: PlatformCell | undefined): string {
-  if (!cell || cell.state === "absent") return absentPhrase(slot);
-  const date = cell.shot?.ts ? formatShotDate(cell.shot.ts) : undefined;
-  const dated = (text: string) => (date ? `${text}, ${date}` : text);
-  if (cell.state === "live-current") return dated("live, shot current");
-  if (cell.state === "live-stale") return dated("live, shot may be stale");
-  if (cell.state === "live-no-shot") return "live, no shot yet";
-  const status = cell.status === null ? "no status" : STATUS_LABELS[cell.status].toLowerCase();
-  return cell.shot ? `${status}, has a shot` : status;
-}
 
 /** Ends a clause with a full stop unless it already ends in punctuation ("Has a streak?"). */
 function sentence(text: string): string {
@@ -112,6 +100,7 @@ function sideAriaLabel(data: WallFrameData): string {
  */
 function WallSideBox({ data }: { data: WallFrameData }) {
   const rows = Math.max(data.slots.length, 1);
+  const slotIcons = wallSlotIcons(wallHasFormats(data));
   const rowHeight = (FRAME_H - (rows - 1) * SIDE_ROW_GAP) / rows;
   const column = Math.max(data.shotWidth - SIDE_TAG_W - SIDE_TAG_GAP - SIDE_WORD_GAP - SIDE_WORD_W, 1);
 
@@ -125,7 +114,7 @@ function WallSideBox({ data }: { data: WallFrameData }) {
         const cell = data.screen.cells[slot];
         const word = cell ? cellWord(cell) : "Absent";
         const faded = data.dimmedRows.includes(slot);
-        const SlotIcon = SLOT_ICONS[slot];
+        const SlotIcon = slotIcons[slot];
         return (
           <div
             key={slot}
@@ -200,7 +189,7 @@ function WallFrameNodeComponent({ data }: NodeProps<Node<WallFrameData, "wallFra
   const label =
     slot === null
       ? sideAriaLabel(data)
-      : `${where} ${sentence(`${slotKeyLabel(slot, data.multiPlatform)}: ${cellPhrase(slot, cell)}`)}`;
+      : `${where} ${sentence(spokenCell(slot, cell, data.multiPlatform))}`;
   const stateLine = slot === null ? screenStateLine(screen, data.slots) : date && cell?.shot ? `${word} · ${date}` : word;
 
   // The selected frame is wired to the inspector while it shows: it controls
@@ -257,6 +246,7 @@ function WallFrameNodeComponent({ data }: NodeProps<Node<WallFrameData, "wallFra
             <WallShot
               viewId={viewId}
               slot={slot}
+              slotIcon={wallSlotIcons(wallHasFormats(data))[slot]}
               cell={cell}
               width={shotWidth}
               height={FRAME_H}

@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { CircleCheckIcon, CircleDashedIcon, LayersIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
-import { SLOT_ICONS } from "@/components/graph/nodes/node-styles";
+import { wallSlotIcons } from "@/components/graph/nodes/node-styles";
 import { cn } from "@/lib/utils";
 import { noGapsLine, wallHasFormats, wallSlotLabel, type Wall, type WallLens } from "@/lib/utils/screen-wall";
 
@@ -102,7 +102,7 @@ export function ScreensBar({
     ...wall.slots.map((slot) => ({
       id: slot,
       label: wallSlotLabel(wall, slot),
-      icon: SLOT_ICONS[slot],
+      icon: wallSlotIcons(formats)[slot],
     })),
     SIDE_BY_SIDE,
   ];

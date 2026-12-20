@@ -114,10 +114,10 @@ display overrides at **`project.metadata.map_display: Record<string, MapDisplayO
 keyed by map id — built-in ids included, since `journey` and `system` have no
 stored definition to carry a `display`.
 
-The Screens map stores nothing in either place. Its display choice — the
-slot lens (a platform, or one format of web) — belongs to the person reading, not to the product, so it is kept
-per viewer in the browser (`localStorage["arkaik:display-prefs:<projectId>"]`,
-read through `useDisplayPreferences`) and never written to the bundle or its
+The Screens map stores nothing in either place. Its display choice, the lens
+(a platform, one format of web, or side by side), belongs to the person
+reading, not to the product, so it is kept per viewer in the browser
+(`localStorage["arkaik:display-prefs:<projectId>"]`, read through `useDisplayPreferences`) and never written to the bundle or its
 exports. It has no Display popover, and `map_display.screens` is never read.
 
 This is a purely additive optional field in an already-`catchall` object (`ProjectMetadataSchema`), so per [bundle-format.md](bundle-format.md) § Schema Versioning it requires **no `schema_version` bump** — the same class of change as `metadata.refs` was. Every existing consumer (app import, published validator, Publik/Synk round-trips, canonical serialization) preserves it today.

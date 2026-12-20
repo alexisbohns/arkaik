@@ -34,7 +34,8 @@ export interface DisplayPreferences {
   deliveryCardDisplay: DeliveryCardDisplay;
   /**
    * The Screens map's lens, as this reader last chose it: a screenshot slot
-   * (a platform, or one format of web), or `"side"` (every slot stacked in each frame); `null` until they choose.
+   * (a platform, or one format of web), or `"side"` (every slot stacked in
+   * each frame); `null` until they choose.
    * Never rendered as-is: the map renders `resolveLens(stored, wall)`, so a
    * lens the current scope does not offer falls back without anything being
    * written back.

@@ -11,15 +11,14 @@ import {
   ImageOffIcon,
   type LucideIcon,
 } from "lucide-react";
-import { parseSlotKey, type ShotSlotKey } from "@arkaik/schema";
-import { platformLabel } from "@/lib/config/platforms";
+import type { ShotSlotKey } from "@arkaik/schema";
 import type { StatusId } from "@/lib/config/statuses";
 import type { PlatformCell, ShotState, WallShot as WallShotValue } from "@/lib/utils/screen-wall";
-import { absentPhrase } from "@/lib/utils/screen-inspector";
+import { absentTitle, slotPlatformLabel } from "@/lib/utils/screen-inspector";
 import { LOD_ZOOM, clampAspect, defaultAspect } from "@/lib/utils/screen-wall-layout";
 import { cn } from "@/lib/utils";
 import { hasShotFailed, reportShotFailure, shotKey, subscribeShotFailures } from "@/components/maps/screens/aspect-cache";
-import { SLOT_ICONS, STATUS_ICONS, STATUS_LABELS, STATUS_STYLES } from "./node-styles";
+import { STATUS_ICONS, STATUS_LABELS, STATUS_STYLES } from "./node-styles";
 import type { AspectReport } from "./wall-node-data";
 
 /** The ghost's faint hatch: `currentColor`, drawn at 10% by the layer that carries it. */
@@ -54,23 +53,11 @@ function hostOf(shot: WallShotValue): string {
   }
 }
 
-/** The platform a slot's status belongs to, as words: a web format is live "on Web". */
-function statusPlace(slot: ShotSlotKey): string {
-  return platformLabel(parseSlotKey(slot)?.platform ?? slot);
-}
-
-/** "Not on iOS"; for a web format, which the view may lack while it is on web, "Not kept in this format". */
-function absentTitle(slot: ShotSlotKey): string {
-  if ((parseSlotKey(slot)?.format ?? null) === null) return `Not on ${statusPlace(slot)}`;
-  const phrase = absentPhrase(slot);
-  return phrase.charAt(0).toUpperCase() + phrase.slice(1);
-}
-
-function absentGhost(slot: ShotSlotKey): Ghost {
+function absentGhost(slot: ShotSlotKey, icon: LucideIcon, cell: PlatformCell | undefined): Ghost {
   return {
-    icon: SLOT_ICONS[slot],
+    icon,
     iconClass: "text-muted-foreground",
-    title: absentTitle(slot),
+    title: absentTitle(slot, cell),
     detail: null,
     tone: "absent",
   };
@@ -81,9 +68,9 @@ function absentGhost(slot: ShotSlotKey): Ghost {
  * word for word — or null when there is a picture to show. A status line names
  * the platform, which is what has one.
  */
-function ghostFor(cell: PlatformCell | undefined, slot: ShotSlotKey, failed: boolean): Ghost | null {
-  const label = statusPlace(slot);
-  if (!cell || cell.state === "absent") return absentGhost(slot);
+function ghostFor(cell: PlatformCell | undefined, slot: ShotSlotKey, slotIcon: LucideIcon, failed: boolean): Ghost | null {
+  const label = slotPlatformLabel(slot);
+  if (!cell || cell.state === "absent") return absentGhost(slot, slotIcon, cell);
   const shot = cell.shot;
   if (shot && shot.form === "path") {
     return {
@@ -128,6 +115,8 @@ function ghostFor(cell: PlatformCell | undefined, slot: ShotSlotKey, failed: boo
 interface WallShotProps {
   viewId: string;
   slot: ShotSlotKey;
+  /** The slot's glyph on this wall (`wallSlotIcons`), for the absent ghost. */
+  slotIcon: LucideIcon;
   /** Undefined when the slot is outside the wall's menu: drawn as absent. */
   cell: PlatformCell | undefined;
   width: number;
@@ -143,7 +132,7 @@ interface WallShotProps {
  * `LOD_ZOOM`; below it the box keeps the state's tint and glyph. A path is
  * never requested: it resolves against the page's own URL and would 404.
  */
-export function WallShot({ viewId, slot, cell, width, height, onAspect }: WallShotProps) {
+export function WallShot({ viewId, slot, slotIcon, cell, width, height, onAspect }: WallShotProps) {
   const detailed = useWallDetail();
   const shot = cell?.shot ?? null;
   // The shot's fingerprint: what its measured shape and its failure are kept
@@ -156,10 +145,10 @@ export function WallShot({ viewId, slot, cell, width, height, onAspect }: WallSh
     () => key !== null && hasShotFailed(viewId, slot, key),
     () => false,
   );
-  const ghost = ghostFor(cell, slot, failed);
+  const ghost = ghostFor(cell, slot, slotIcon, failed);
 
   if (ghost !== null || shot === null || cell === undefined) {
-    const shown = ghost ?? absentGhost(slot);
+    const shown = ghost ?? absentGhost(slot, slotIcon, cell);
     const Icon = shown.icon;
     return (
       <div

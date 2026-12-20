@@ -12,6 +12,7 @@
  */
 
 import { parseSlotKey, type ShotSlotKey } from "@arkaik/schema";
+import { platformLabel } from "@/lib/config/platforms";
 import { STATUSES, type StatusId } from "@/lib/config/statuses";
 import { formatShotDate } from "@/lib/utils/screenshot-ops";
 import {
@@ -139,16 +140,33 @@ export function inspectorRows(wall: Wall, screen: WallScreen): InspectorRow[] {
   return rows;
 }
 
-/** How an absent cell reads: its platform may be one the view is on, when only the format is missing. */
-export function absentPhrase(slot: ShotSlotKey): string {
-  return (parseSlotKey(slot)?.format ?? null) === null ? "not on this platform" : "not kept in this format";
+/** The platform a slot belongs to, as words: status is the platform's, so a web format is live "on Web". */
+export function slotPlatformLabel(slot: ShotSlotKey): string {
+  return platformLabel(parseSlotKey(slot)?.platform ?? slot);
 }
 
-function spokenWord(slot: ShotSlotKey, cell: PlatformCell | undefined): string {
-  if (!cell) return absentPhrase(slot);
+/** The two reasons that are about a format; the third names a platform. */
+const FORMAT_ABSENCES = { "no-format": "not kept in this format", "by-format": "kept by format" } as const;
+
+/** Why the view has no such screen, as words; a slot with no cell reads as off its platform. */
+function absentPhrase(cell: PlatformCell | undefined): string {
+  const reason = cell?.absence ?? "off-platform";
+  return reason === "off-platform" ? "not on this platform" : FORMAT_ABSENCES[reason];
+}
+
+/** The absent ghost's title: "Not on iOS", "Not kept in this format", "Kept by format". */
+export function absentTitle(slot: ShotSlotKey, cell: PlatformCell | undefined): string {
+  const reason = cell?.absence ?? "off-platform";
+  if (reason === "off-platform") return `Not on ${slotPlatformLabel(slot)}`;
+  const phrase = FORMAT_ABSENCES[reason];
+  return phrase.charAt(0).toUpperCase() + phrase.slice(1);
+}
+
+function rowWord(cell: PlatformCell | undefined): string {
+  if (!cell) return absentPhrase(cell);
   switch (cell.state) {
     case "absent":
-      return absentPhrase(slot);
+      return absentPhrase(cell);
     case "live-current":
       return "live";
     case "live-stale":
@@ -162,7 +180,23 @@ function spokenWord(slot: ShotSlotKey, cell: PlatformCell | undefined): string {
 
 /** One side-by-side row as the frame's accessible name reads it: "Desktop: live, no shot yet." */
 export function spokenRow(slot: ShotSlotKey, cell: PlatformCell | undefined, multiPlatform: boolean): string {
-  return `${slotKeyLabel(slot, multiPlatform)}: ${spokenWord(slot, cell)}.`;
+  return `${slotKeyLabel(slot, multiPlatform)}: ${rowWord(cell)}.`;
+}
+
+function cellPhrase(cell: PlatformCell | undefined): string {
+  if (!cell || cell.state === "absent") return absentPhrase(cell);
+  const date = dateOf(cell.shot?.ts);
+  const dated = (text: string) => (date ? `${text}, ${date}` : text);
+  if (cell.state === "live-current") return dated("live, shot current");
+  if (cell.state === "live-stale") return dated("live, shot may be stale");
+  if (cell.state === "live-no-shot") return "live, no shot yet";
+  const status = cell.status === null ? "no status" : statusLabel(cell.status).toLowerCase();
+  return cell.shot ? `${status}, has a shot` : status;
+}
+
+/** A lone slot's reading, for the frame's accessible name: "iOS: live, shot current, 11/3/2026". No full stop: a date may end in one. */
+export function spokenCell(slot: ShotSlotKey, cell: PlatformCell | undefined, multiPlatform: boolean): string {
+  return `${slotKeyLabel(slot, multiPlatform)}: ${cellPhrase(cell)}`;
 }
 
 /** A side-by-side frame's caption, in the strip header's grammar: "2/3 live · 1 stale". Live counts platforms, shots count slots (`countScreen`). */
