@@ -7,6 +7,8 @@
 
 import {
   EDGE_TYPE_IDS,
+  FORMAT_IDS,
+  formatRefusal,
   MAX_SCREENSHOT_UPLOAD_BYTES,
   PLATFORM_IDS,
   SPECIES_IDS,
@@ -35,6 +37,7 @@ import {
   stakeMetadataWith,
   type Edge,
   type EventInput,
+  type FormatId,
   type JournalEvent,
   type MutationOp,
   type MutationOutcome,
@@ -174,7 +177,40 @@ function requirePlatform(args: Record<string, unknown>): PlatformId {
   return platform;
 }
 
-/** Narrow a tool argument to a screenshot form, refusing anything else. */
+/** The optional `format` argument (a screen format of `web`), refusing anything that is not one. Whether the platform has formats is the op's call. */
+function optionalFormat(args: Record<string, unknown>): { format?: FormatId } {
+  if (args.format === undefined) return {};
+  const format = FORMAT_IDS.find((id) => id === args.format);
+  if (format === undefined) {
+    throw new ToolError(`${JSON.stringify(args.format)} is not a screen format (expected one of: ${FORMAT_IDS.join(", ")}).`);
+  }
+  return { format };
+}
+
+/**
+ * Refuse to report a format slot as written when the store's events do not say
+ * so. A deployment from before web formats drops `format` from the op and
+ * writes the plain web slot, while the node computed here shows the format
+ * filled; the events a hosted project returns are the server's own. The file
+ * store writes the events it returns, so it always passes.
+ */
+function requireFormatHonoured(events: readonly JournalEvent[], nodeId: string, format: FormatId | undefined): void {
+  if (format === undefined) return;
+  const written = events.filter(
+    (event) => (event.type === "screenshot.recorded" || event.type === "screenshot.removed") && event.node_id === nodeId && event.platform === "web",
+  );
+  if (written.some((event) => event.format === format)) return;
+  if (written.length > 0) {
+    throw new ToolError(
+      `This deployment predates web formats: it ignored format "${format}", and the plain web screenshot of ${nodeId} was changed instead. Update the app, then check that screenshot.`,
+      { events: written },
+    );
+  }
+  throw new ToolError(
+    `The server wrote nothing for format "${format}" of ${nodeId}: either someone else just made the same change, or this deployment predates web formats and needs an update. Read the node again before relying on that screenshot.`,
+  );
+}
+
 /**
  * Upload a local image into the hosted project's private bucket and return its
  * authenticated URL (spec 2026-12-19). Refused in repo mode, where a
@@ -211,6 +247,7 @@ async function uploadScreenshotFile(ctx: ToolContext, file: string): Promise<{ i
   }
 }
 
+/** Narrow a tool argument to a screenshot form, refusing anything else. */
 function requireScreenshotForm(args: Record<string, unknown>): "url" | "path" | "data" {
   const raw = requireString(args, "form");
   if (raw === "url" || raw === "path" || raw === "data") return raw;
@@ -643,12 +680,13 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
     {
       name: "record_screenshot",
       description:
-        "Record a screenshot for one platform slot of a view or acceptance (screenshot.recorded). Give `form` and `value` — url (https), path (relative to the bundle) or data (an image data URI) — or, on a hosted project, `file` instead: a local image that is uploaded to the project's private storage first and recorded by its url. Source is manual; CI posts through the screenshots door. Never patch metadata.platformScreenshots with update_node.",
+        "Record a screenshot for one slot of a view or acceptance (screenshot.recorded): a platform, or — for web, when the product captures both layouts — one `format` (mobile or desktop) of it. Give `form` and `value` — url (https), path (relative to the bundle) or data (an image data URI) — or, on a hosted project, `file` instead: a local image that is uploaded to the project's private storage first and recorded by its url. Source is manual; CI posts through the screenshots door. Never patch metadata.platformScreenshots or metadata.webFormatScreenshots with update_node.",
       inputSchema: {
         type: "object",
         properties: {
           node_id: { type: "string" },
           platform: { type: "string", enum: [...PLATFORM_IDS] },
+          format: { type: "string", enum: [...FORMAT_IDS], description: "web only: the screen format this shot is for. Omit for the plain platform slot." },
           form: { type: "string", enum: ["url", "path", "data"] },
           value: { type: "string", description: "The https URL, relative path or image data URI, per form." },
           file: { type: "string", description: "Hosted only, instead of form and value: a local image to upload and record." },
@@ -661,6 +699,10 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
     async (args) => {
       const nodeId = requireString(args, "node_id");
       const platform = requirePlatform(args);
+      const format = optionalFormat(args);
+      // Before any upload: a format that cannot name a slot must not leave an unused private object behind.
+      const misplaced = formatRefusal(platform, format.format);
+      if (misplaced) throw new ToolError(`${misplaced.code}: ${misplaced.message}`);
       let form: "url" | "path" | "data";
       let value: string;
       if (args.file !== undefined) {
@@ -679,6 +721,7 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
           op: "record_screenshot",
           node_id: nodeId,
           platform,
+          ...format,
           source: "manual",
           form,
           value,
@@ -692,6 +735,7 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
       }
       const result = await ctx.store.persist(graph, { nodes: outcome.nodes, edges: outcome.edges, ops }, outcome.eventInputs);
       const { warnings, events } = unwrap(result);
+      requireFormatHonoured(events, nodeId, format.format);
       return { node, events, warnings };
     },
   );
@@ -699,10 +743,14 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
   tool(
     {
       name: "remove_screenshot",
-      description: "Clear one platform slot's screenshot (screenshot.removed). The slot's CI order watermark survives, so a late CI re-run cannot bring the shot back.",
+      description: "Clear one slot's screenshot (screenshot.removed): a platform, or one `format` (mobile or desktop) of web. The slot's CI order watermark survives, so a late CI re-run cannot bring the shot back.",
       inputSchema: {
         type: "object",
-        properties: { node_id: { type: "string" }, platform: { type: "string", enum: [...PLATFORM_IDS] } },
+        properties: {
+          node_id: { type: "string" },
+          platform: { type: "string", enum: [...PLATFORM_IDS] },
+          format: { type: "string", enum: [...FORMAT_IDS], description: "web only: the screen format to clear. Omit for the plain platform slot." },
+        },
         required: ["node_id", "platform"],
         additionalProperties: false,
       },
@@ -710,13 +758,15 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
     async (args) => {
       const nodeId = requireString(args, "node_id");
       const platform = requirePlatform(args);
+      const format = optionalFormat(args);
       const graph = await load(ctx);
-      const ops: MutationOp[] = [{ op: "remove_screenshot", node_id: nodeId, platform }];
+      const ops: MutationOp[] = [{ op: "remove_screenshot", node_id: nodeId, platform, ...format }];
       const outcome = mutate(graph, ops);
       const node = outcome.nodes.find((candidate) => candidate.id === nodeId)!;
       if (outcome.eventInputs.length === 0) return { node, events: [], note: "No-op — the slot was already empty." };
       const result = await ctx.store.persist(graph, { nodes: outcome.nodes, edges: outcome.edges, ops }, outcome.eventInputs);
       const { warnings, events } = unwrap(result);
+      requireFormatHonoured(events, nodeId, format.format);
       return { node, events, warnings };
     },
   );

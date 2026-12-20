@@ -78,5 +78,63 @@ check("detail is capped at 2000 characters", isError(parseScreenshotEntries({ en
   check("one refusal refuses the whole batch", !plan.ok && plan.refusals.length === 1 && plan.refusals[0].node_id === "V-nope");
 }
 
+// --- format (web screen formats, docs/superpowers/specs/2026-12-20-web-screen-formats-design.md) ---
+{
+  const ok = parseScreenshotEntries({ entries: [entry({ platform: "web", format: "mobile" }), entry({ platform: "web", format: "desktop", url: "https://s/d.png" })] });
+  check("two formats of one node and platform parse side by side", Array.isArray(ok) && ok.length === 2 && ok[0].format === "mobile" && ok[1].format === "desktop", JSON.stringify(ok));
+  const plain = parseScreenshotEntries({ entries: [entry()] });
+  check("an entry without format parses without the key", Array.isArray(plain) && !("format" in plain[0]), JSON.stringify(plain));
+}
+{
+  const dup = parseScreenshotEntries({ entries: [entry({ platform: "web", format: "mobile" }), entry({ platform: "web", format: "mobile", url: "https://s/b.png" })] });
+  check("a repeated format slot is refused naming the slot", isError(dup) && /repeats V-home@web:mobile/.test(dup.error), JSON.stringify(dup));
+  const plainDup = parseScreenshotEntries({ entries: [entry(), entry({ url: "https://s/b.png" })] });
+  check("a repeat without a format keeps the original sentence word for word", isError(plainDup) && plainDup.error === "entries[1] repeats V-home@ios; each (node_id, platform) pair may appear once", JSON.stringify(plainDup));
+  check("a repeat with a format uses the slot wording", isError(dup) && dup.error === "entries[1] repeats V-home@web:mobile; each (node_id, platform or platform:format) slot may appear once", JSON.stringify(dup));
+  const plainAndFormat = parseScreenshotEntries({ entries: [entry({ platform: "web" }), entry({ platform: "web", format: "mobile", url: "https://s/b.png" })] });
+  check("the plain web slot and a web format are different slots", Array.isArray(plainAndFormat), JSON.stringify(plainAndFormat));
+}
+{
+  // A format on a non-web platform is the plan's refusal (with its index), so it must not collide with web:mobile at parse time.
+  const r = parseScreenshotEntries({ entries: [entry({ platform: "ios", format: "mobile" }), entry({ platform: "web", format: "mobile", url: "https://s/b.png" })] });
+  check("ios + mobile does not shadow web + mobile in the repeat check", Array.isArray(r), JSON.stringify(r));
+}
+for (const bad of ["tablet", "__proto__", "", null, 7, ["mobile"], {}]) {
+  const r = parseScreenshotEntries({ entries: [entry({ platform: "web", format: bad })] });
+  check(`format ${JSON.stringify(bad)} is a shape error`, isError(r) && /entries\[0\]\.format/.test(r.error), JSON.stringify(r));
+}
+{
+  const plan = planScreenshots([view("V-home")], [
+    entry({ platform: "web", format: "mobile", url: "https://s/m.png" }),
+    entry({ platform: "web", format: "desktop", url: "https://s/d.png" }),
+  ]);
+  check("mobile and desktop for one node in one batch both apply", plan.ok && plan.applied.length === 2 && plan.ops.length === 2, JSON.stringify(plan));
+  check("applied names the format", plan.ok && plan.applied[0].format === "mobile" && plan.applied[1].format === "desktop", JSON.stringify(plan));
+  check("the ops carry the format", plan.ok && plan.ops[0].format === "mobile" && plan.ops[1].format === "desktop", JSON.stringify(plan));
+}
+{
+  const plan = planScreenshots([view("V-home")], [entry({ platform: "ios", format: "mobile" })]);
+  check("ios with a format refuses the batch format_not_applicable, naming the format", !plan.ok && plan.refusals[0].reason === "format_not_applicable" && plan.refusals[0].format === "mobile" && plan.refusals[0].index === 0, JSON.stringify(plan));
+}
+{
+  const plan = planScreenshots([view("V-home")], [entry({ platform: "web", format: "mobile", url: "https://s/m.png" }), entry({ platform: "ios", format: "desktop" })]);
+  check("one bad format refuses the whole batch", !plan.ok && plan.refusals.length === 1 && plan.refusals[0].index === 1, JSON.stringify(plan));
+}
+{
+  const plan = planScreenshots([view("V-home")], [entry(), entry({ platform: "web", url: "https://s/w.png" })]);
+  check("entries without format produce ops, applied and refusals without the key", plan.ok && plan.ops.every((o) => !("format" in o)) && plan.applied.every((a) => !("format" in a)), JSON.stringify(plan));
+  const refused = planScreenshots([view("V-home")], [entry({ platform: "android" })]);
+  check("a refusal without a format carries no format key", !refused.ok && !("format" in refused.refusals[0]), JSON.stringify(refused));
+}
+{
+  const seeded = view("V-home", { metadata: { webFormatScreenshots: { mobile: "https://s/m.png" }, webFormatScreenshotMeta: { mobile: { source: "ci", form: "url", order: 10, ci_order: 10 } } } });
+  const stale = planScreenshots([seeded], [entry({ platform: "web", format: "mobile", order: 9, url: "https://s/old.png" })]);
+  check("a stale mobile shot is a skip naming the format, desktop is untouched", stale.ok && stale.skipped[0].reason === "stale_order" && stale.skipped[0].format === "mobile" && stale.ops.length === 0, JSON.stringify(stale));
+  const desktop = planScreenshots([seeded], [entry({ platform: "web", format: "desktop", order: 1, url: "https://s/d.png" })]);
+  check("desktop has its own watermark: order 1 applies though mobile sits at 10", desktop.ok && desktop.ops.length === 1, JSON.stringify(desktop));
+  const same = planScreenshots([seeded], [entry({ platform: "web", format: "mobile", order: 11, url: "https://s/m.png" })]);
+  check("the same mobile url is an unchanged skip naming the format", same.ok && same.skipped[0].reason === "unchanged" && same.skipped[0].format === "mobile", JSON.stringify(same));
+}
+
 if (failures === 0) console.log("All screenshot door checks passed.");
 process.exit(failures > 0 ? 1 : 0);

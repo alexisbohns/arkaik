@@ -1,6 +1,6 @@
 # Reusable: record a consumer's rendered screenshots in a hosted arkaik
 # project (spec 2026-11-01). The caller renders and uploads its images
-# wherever it likes, writes a manifest `[{ node_id, platform, url, detail? }]`
+# wherever it likes, writes a manifest `[{ node_id, platform, format?, url, detail? }]`
 # and calls this workflow with its path and the rendered commit. It computes
 # the commit's height on the default branch (the door's ordering key, so a
 # re-run or a rebase arriving late can never overwrite a newer shot) and runs

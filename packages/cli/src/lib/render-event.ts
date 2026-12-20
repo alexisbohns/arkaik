@@ -22,6 +22,18 @@ function title(id: unknown, nodesById?: ReadonlyMap<string, Pick<Node, "title">>
 }
 
 /**
+ * The slot a screenshot event names, as ` [web]` or ` [web:mobile]`; empty when
+ * the event names no platform. The format is shown as stored, so an unknown or
+ * hand-edited one still renders (a string) and never throws.
+ */
+function slotTag(event: JournalEvent): string {
+  const platform = str(event.platform);
+  if (!platform) return "";
+  const format = str(event.format);
+  return ` [${platform}${format ? `:${format}` : ""}]`;
+}
+
+/**
  * A one-line human description of `event`. `nodesById` (from the bundle
  * snapshot) resolves node titles; without it, raw node ids are shown. An unknown
  * `type` renders as its raw type string — forward-compatible, never throwing.
@@ -89,14 +101,10 @@ export function renderEventLine(
       const to = str(event.to) ?? "?";
       return `${title(event.node_id, nodesById)}: reference ${from ? `${from} -> ${to}` : to}`;
     }
-    case "screenshot.recorded": {
-      const platform = str(event.platform);
-      return `${title(event.node_id, nodesById)}: screenshot recorded${platform ? ` [${platform}]` : ""}`;
-    }
-    case "screenshot.removed": {
-      const platform = str(event.platform);
-      return `${title(event.node_id, nodesById)}: screenshot removed${platform ? ` [${platform}]` : ""}`;
-    }
+    case "screenshot.recorded":
+      return `${title(event.node_id, nodesById)}: screenshot recorded${slotTag(event)}`;
+    case "screenshot.removed":
+      return `${title(event.node_id, nodesById)}: screenshot removed${slotTag(event)}`;
     case "journal.baseline": {
       const count = Array.isArray(event.node_ids) ? event.node_ids.length : 0;
       return `Journal baseline: ${count} pre-existing node(s) recorded`;

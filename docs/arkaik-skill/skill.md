@@ -1,6 +1,6 @@
 ---
 name: arkaik
-version: 3.2.0
+version: 3.3.0
 description: >
   Maintain the Arkaik product graph map for {{PRODUCT_NAME}} — add, update, or
   remove nodes and edges in the ProjectBundle JSON that describes its screens,
@@ -108,8 +108,8 @@ Each graph operation has a matching event. Append one line per operation:
 | Remove a node | `node.deleted` (`node_id`) — **implies** cascade removal of its edges; do NOT also emit `edge.removed` for those |
 | Remove an edge on its own (node stays) | `edge.removed` (`edge_id`) |
 | Attach / detach an external reference | `ref.added` / `ref.removed` |
-| Record a screenshot for one platform | `screenshot.recorded` (`node_id`, `platform`, `source`, `form`, `url?`, `commit?`, `order?`) — through the `record_screenshot` tool/op, never by patching `metadata.platformScreenshots` (a slot patched through `update_node` is the legacy path and the validator warns `screenshot-untracked`) |
-| Clear a screenshot | `screenshot.removed` (`node_id`, `platform`) — through `remove_screenshot` |
+| Record a screenshot for one platform (or one `format` of `web`) | `screenshot.recorded` (`node_id`, `platform`, `format?`, `source`, `form`, `url?`, `commit?`, `order?`) — through the `record_screenshot` tool/op, never by patching `metadata.platformScreenshots` or `metadata.webFormatScreenshots` (a slot patched through `update_node` is the legacy path and the validator warns `screenshot-untracked`) |
+| Clear a screenshot | `screenshot.removed` (`node_id`, `platform`, `format?`) — through `remove_screenshot` |
 
 Other event types you may append when the change warrants it: `release.tagged`
 (a version shipped), `idea.proposed` (an idea, before or linked to a node),
@@ -156,7 +156,7 @@ Map your code change to graph operations (and the events they pair with):
 | Rename (label only) | Update the node's `title`; keep the `id` stable so edges stay intact | `node.updated` (`fields: ["title"]`, with `from`/`to`) |
 | Rename (id must change) | Update the `id`, then repoint every edge's `source_id`/`target_id` **and** the edge `id` (`e-{source}-{target}`), plus any playlist `view_id`/`flow_id` and `root_node_id` | `node.updated` + `edge.removed`/`edge.added` for each repointed edge |
 | Ship/add user-visible behavior on a platform | Find or create the covering `AC-` acceptance + `covers` edge to the view/flow; set `metadata.platformStatuses.<platform>` on the acceptance | `node.created` + `edge.added` (new acceptance) + `node.status_changed` (`platform`) |
-| A screenshot of a view or acceptance on a platform | `record_screenshot` (`node_id`, `platform`, `source: manual`, `form`, `value`) — writes the slot, its meta and the event in one op. On a hosted project with a local image, pass `file` instead of `form`/`value`: it is uploaded to the project's private storage and recorded by its url (or `upload_screenshot { file }` first to get the url). The url answers only to people who can read the project — never paste it anywhere public | `screenshot.recorded` |
+| A screenshot of a view or acceptance on a platform | `record_screenshot` (`node_id`, `platform`, `format?`, `source: manual`, `form`, `value`) — writes the slot, its meta and the event in one op. When the view's product declares `web_formats`, a `web` shot names its `format` (`mobile` or `desktop`); `ios` and `android` never take one. On a hosted project with a local image, pass `file` instead of `form`/`value`: it is uploaded to the project's private storage and recorded by its url (or `upload_screenshot { file }` first to get the url). The url answers only to people who can read the project — never paste it anywhere public | `screenshot.recorded` |
 
 ### 3. Apply the change
 
@@ -176,7 +176,9 @@ larger restructuring. Follow these rules strictly:
 - **Every node must have a non-empty `title`.** Concepts/views/flows/APIs use 2–5
   capitalized words; physical tables/views use the exact DB identifier verbatim.
 - Every `node.project_id` must match `project.id`
-- `platforms` must contain at least one of: `"web"`, `"ios"`, `"android"`
+- `platforms` must contain at least one of: `"web"`, `"ios"`, `"android"`.
+  `ios` and `android` are native apps; a PWA is `web`, even installed on a phone.
+  Two products that are both web are two products on `web`, not two platforms
 - If the project declares products (`project.metadata.products`), flows and views
   also carry `metadata.product` and their `platforms` stay inside that product's
   menu — see [Products](#products--which-app-does-this-node-belong-to)
@@ -342,6 +344,14 @@ product's `platforms`. A view in a web-only admin product is `["web"]`, not
 `["web", "ios", "android"]`. Readers intersect the two lists, so an out-of-menu
 platform is dropped from every display anyway and only earns you a
 `product-platform-not-in-menu` warning.
+
+**A web product with two layouts may declare `web_formats`.** A product on `web`
+can list `"web_formats": ["mobile", "desktop"]`, and each of its views then holds
+a screenshot per format — still one `web` status, since a format never has one.
+Declare it only when both layouts are worth a capture; otherwise leave it out and
+the product keeps one `web` screenshot. A PWA is `web`, with or without formats, never
+`ios` or `android`. Record each shot with `record_screenshot`'s `format`, or the
+`arkaik shot` command's `--format` — see the schema reference's `ProductDefinition`.
 
 **An anchorless acceptance should name its product.** An acceptance with zero
 `covers` edges is legal — a product-level promise — but it has no anchor to

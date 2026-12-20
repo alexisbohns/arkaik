@@ -204,8 +204,10 @@ and its `order` — the commit's height on your default branch
 that lands late from overwriting a newer shot: an entry below the slot's
 watermark is a `stale_order` skip, an unchanged URL an `unchanged` skip, and
 both are a 200. The workflow refuses a commit that is not on the default branch, because the order is only comparable as that branch's height; call it from a push or deploy of the default branch, not from a pull request. A refused entry (`unknown_node`, `not_shot_bearing`,
-`platform_not_applicable`, `invalid_url`) refuses the whole batch with a 422
-naming its `index`. A shot a person records in the UI always lands and
+`platform_not_applicable`, `format_not_applicable`, `invalid_url`) refuses the whole batch with a 422
+naming its `index`. A `web` entry may carry `"format": "mobile"` or `"desktop"` to
+fill one screen format of the view instead of its plain `web` slot; each has its
+own `ci_order` watermark. A shot a person records in the UI always lands and
 becomes current; the next CI run after it replaces it, which is the point.
 
 ```bash
@@ -223,7 +225,7 @@ your render job uploads as an artifact:
 jobs:
   render:
     # … run your screenshot tests, upload the PNGs to your bucket,
-    # write shots.json as [{ node_id, platform, url, detail? }] …
+    # write shots.json as [{ node_id, platform, format?, url, detail? }] …
     steps:
       - uses: actions/upload-artifact@v4
         with: { name: shots, path: shots.json }

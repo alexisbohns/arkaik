@@ -73,6 +73,9 @@ function buildTypesBlock(schemaPackage) {
     "MapDefinition",
   ]);
 
+  // ProjectMetadata.products names ProductDefinition, and `web_formats` lives on it.
+  const [productDefinition] = extractDeclarations("products.ts", ["ProductDefinition"]);
+
   const journalDecls = extractDeclarations("journal.ts", [
     "JournalEvent",
     "NodeCreatedEvent",
@@ -122,6 +125,8 @@ function buildTypesBlock(schemaPackage) {
     edge,
     "",
     ...mapDecls.flatMap((decl) => [decl, ""]),
+    productDefinition,
+    "",
     projectMetadata,
     "",
     project,

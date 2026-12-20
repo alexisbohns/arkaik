@@ -282,6 +282,53 @@ async function main() {
   const cleared = await callTool("remove_screenshot", { node_id: "V-profile", platform: "web" });
   check("remove_screenshot emits screenshot.removed", cleared.body?.events?.some((e) => e.type === "screenshot.removed"), JSON.stringify(cleared.body));
 
+  // --- format on both screenshot tools (web screen formats) -------------------
+  for (const name of ["record_screenshot", "remove_screenshot"]) {
+    const def = (listed.result?.tools ?? []).find((tool) => tool.name === name);
+    check(
+      `${name}: the format argument is an enum of the screen formats, and optional`,
+      JSON.stringify(def?.inputSchema?.properties?.format?.enum) === JSON.stringify(["mobile", "desktop"]) && !(def?.inputSchema?.required ?? []).includes("format"),
+      JSON.stringify(def?.inputSchema),
+    );
+  }
+  const fmtDesktop = await callTool("record_screenshot", { node_id: "V-profile", platform: "web", format: "desktop", form: "url", value: "https://shots.example/profile-desktop.png" });
+  check(
+    "record_screenshot with a format emits screenshot.recorded carrying it",
+    fmtDesktop.body?.events?.some((e) => e.type === "screenshot.recorded" && e.platform === "web" && e.format === "desktop" && e.url === "https://shots.example/profile-desktop.png"),
+    JSON.stringify(fmtDesktop.body),
+  );
+  const fmtMd = fmtDesktop.body?.node?.metadata;
+  check(
+    "record_screenshot with a format fills the format map, not the platform's",
+    fmtMd?.webFormatScreenshots?.desktop === "https://shots.example/profile-desktop.png" && fmtMd?.platformScreenshots?.web === undefined,
+    JSON.stringify(fmtMd),
+  );
+  const fmtMobile = await callTool("record_screenshot", { node_id: "V-profile", platform: "web", format: "mobile", form: "url", value: "https://shots.example/profile-mobile.png" });
+  check(
+    "mobile and desktop of one view coexist",
+    fmtMobile.body?.node?.metadata?.webFormatScreenshots?.mobile === "https://shots.example/profile-mobile.png" && fmtMobile.body?.node?.metadata?.webFormatScreenshots?.desktop === "https://shots.example/profile-desktop.png",
+    JSON.stringify(fmtMobile.body?.node?.metadata),
+  );
+  const fmtAgain = await callTool("record_screenshot", { node_id: "V-profile", platform: "web", format: "desktop", form: "url", value: "https://shots.example/profile-desktop.png" });
+  check("the same format value again is a no-op", fmtAgain.body?.events?.length === 0 && /no-op/i.test(fmtAgain.body?.note ?? ""), JSON.stringify(fmtAgain.body));
+  const fmtIos = await callTool("record_screenshot", { node_id: "V-profile", platform: "ios", format: "mobile", form: "url", value: "https://shots.example/p.png" });
+  check("a format on a platform other than web is a tool error naming format_not_applicable", fmtIos.isError === true && /format_not_applicable/.test(fmtIos.body?.message ?? ""), JSON.stringify(fmtIos.body));
+  const fmtTablet = await callTool("record_screenshot", { node_id: "V-profile", platform: "web", format: "tablet", form: "url", value: "https://shots.example/p.png" });
+  check("an unknown format is a tool error naming the formats", fmtTablet.isError === true && /mobile, desktop/.test(fmtTablet.body?.message ?? ""), JSON.stringify(fmtTablet.body));
+  const fmtRemoved = await callTool("remove_screenshot", { node_id: "V-profile", platform: "web", format: "desktop" });
+  check(
+    "remove_screenshot with a format clears that format only",
+    fmtRemoved.body?.events?.some((e) => e.type === "screenshot.removed" && e.platform === "web" && e.format === "desktop") &&
+      fmtRemoved.body?.node?.metadata?.webFormatScreenshots?.desktop === undefined &&
+      fmtRemoved.body?.node?.metadata?.webFormatScreenshots?.mobile === "https://shots.example/profile-mobile.png",
+    JSON.stringify(fmtRemoved.body),
+  );
+  const fmtRemovedAgain = await callTool("remove_screenshot", { node_id: "V-profile", platform: "web", format: "desktop" });
+  check("removing an empty format slot is a no-op", fmtRemovedAgain.body?.events?.length === 0 && /no-op/i.test(fmtRemovedAgain.body?.note ?? ""), JSON.stringify(fmtRemovedAgain.body));
+  const fmtRemoveBad = await callTool("remove_screenshot", { node_id: "V-profile", platform: "web", format: "tablet" });
+  check("remove_screenshot with an unknown format is a tool error", fmtRemoveBad.isError === true && /mobile, desktop/.test(fmtRemoveBad.body?.message ?? ""), JSON.stringify(fmtRemoveBad.body));
+  await callTool("remove_screenshot", { node_id: "V-profile", platform: "web", format: "mobile" });
+
   const created = await callTool("create_node", {
     species: "view",
     title: "Profile page",
