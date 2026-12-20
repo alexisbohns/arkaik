@@ -452,7 +452,7 @@ check("a data-form event with a filled slot: no diagnostic", untracked(crossChec
   const shots = (platformScreenshots, webFormatScreenshots) => node(["web", "ios"], { platformScreenshots, webFormatScreenshots });
   check("cover prefers mobile", coverShotOf(shots({ web: "w.png", ios: "i.png" }, { mobile: "m.png", desktop: "d.png" }), both) === "m.png");
   check("cover falls to desktop without a mobile shot", coverShotOf(shots({ web: "w.png", ios: "i.png" }, { desktop: "d.png" }), both) === "d.png");
-  check("cover tries the expected slots in shotSlotsOf order: ios beats an unfiled web shot", coverShotOf(shots({ web: "w.png", ios: "i.png" }, {}), both) === "i.png");
+  check("cover tries every expected slot before an unfiled one: ios beats an unfiled web shot", coverShotOf(shots({ web: "w.png", ios: "i.png" }, {}), both) === "i.png");
   check("cover falls back to an unfiled web shot once no expected slot has one", coverShotOf(node(["web"], { platformScreenshots: { web: "w.png" } }), both) === "w.png");
   check("cover falls back to a shot on a platform outside the menu", coverShotOf(node(["web"], { platformScreenshots: { android: "a.png" } }), both) === "a.png");
   check("an unfiled web shot comes before a stored shot on another platform (filledSlots order)", coverShotOf(node(["ios"], { platformScreenshots: { web: "w.png", android: "a.png" } }), { ...both, platforms: ["ios"] }) === "w.png");

@@ -62,7 +62,7 @@ interface MapDisplayOptions extends Record<string, unknown> {
 
 | Option | Default (listed first) | Alternative |
 |---|---|---|
-| `images` | `true` — the view's cover shot (`coverShotOf`: the first filled slot the view's product expects — web mobile, then desktop, then other platforms — else any stored shot), falling back to `metadata.cover_url` | `false` — view cards carry no art |
+| `images` | `true` — the view's cover shot (`coverShotOf`: the first filled slot among those the view's product expects, tried in the view's own declared platform order with web expanding to mobile then desktop, else any other stored shot), falling back to `metadata.cover_url` | `false` — view cards carry no art |
 | `flow_platforms` | `rings` — the Pyramid's ring set, the global ring centering the flow's view count | `bars` — one stacked status gauge per platform |
 | `view_platforms` | `chips` — circular platform chips in the card footer | `rows` — a labelled line per platform with its status icon |
 | `minimap_color` | `status` — a minimap node's fill matches its card badge, the delivery reading | `species` — the fill names the node's kind instead |
