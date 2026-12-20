@@ -7,6 +7,7 @@ import { PlusIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
   buildProductUsageIndex,
+  coverSlotOf,
   productWebFormats,
   resolveKritikLibrary,
   resolveMapDisplay,
@@ -653,11 +654,12 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
       onOpenDetails: (node: DataNode) => openNode({ nodeId: node.id }),
       onZoomShot: (node: DataNode) => {
         setZoomNode(node);
-        setZoomSlot(undefined);
+        // The picture that was clicked, not the dialog's first filled slot.
+        setZoomSlot(coverSlotOf(node, scopedProduct(node, scope)));
       },
       onInsertBetween: canEdit ? handleInsertBetween : undefined,
     }),
-    [canEdit, handleAddChildNode, handleInsertBetween, openNode, toggleFlow],
+    [canEdit, handleAddChildNode, handleInsertBetween, openNode, scope, toggleFlow],
   );
 
   // The preview only ever opens on a view, whose product is its own or the scoped one.

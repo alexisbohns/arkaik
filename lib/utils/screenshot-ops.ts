@@ -169,17 +169,17 @@ export function panelShots(
 
 /**
  * The slots the preview dialog pages: the node's own platforms in its own
- * order, `web` expanded into the product's formats, then any other shot stored
- * on those platforms — one still unfiled, or in a format the product does not
- * declare. The dialog has always listed a platform the product leaves out, so
- * a format gets the same treatment.
+ * order, `web` expanded into the product's formats, then every other stored
+ * shot — one still unfiled, in a format the product does not declare, or on a
+ * platform the node does not list. A card's cover falls back to any of those
+ * (`coverSlotOf`), so each has to be reachable here.
  */
 export function previewSlots(node: Pick<Node, "platforms" | "metadata">, product: ProductDefinition | null): ShotSlot[] {
   const expected = platformSlots(node.platforms, productWebFormats(product));
   const listed = new Set(expected.map(slotKeyOf));
   return [
     ...expected,
-    ...filledSlots(node).filter((slot) => node.platforms.includes(slot.platform) && !listed.has(slotKeyOf(slot))),
+    ...filledSlots(node).filter((slot) => !listed.has(slotKeyOf(slot))),
   ];
 }
 

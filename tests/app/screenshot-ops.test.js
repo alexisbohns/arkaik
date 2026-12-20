@@ -9,10 +9,12 @@
  * graph it leaves behind: the picture moved, its date did not, nothing was lost.
  */
 
+const { readFileSync } = require("fs");
+const { join } = require("path");
 const { loadSchema } = require("../schema/load-schema");
 const { loadAppModule } = require("./load-app-module");
 
-const { applyOps } = loadSchema();
+const { applyOps, coverShotOf, coverSlotOf, shotAt } = loadSchema();
 const ops = loadAppModule("lib/utils/screenshot-ops.ts", "screenshot-ops");
 
 let failures = 0;
@@ -116,10 +118,31 @@ const keys = (slots) => slots.map((s) => (s.format ? `web:${s.format}` : s.platf
   const full = view({ platformScreenshots: { web: "w.png", android: "a.png" }, webFormatScreenshots: { mobile: "m.png", desktop: "d.png" } }, ["ios", "web"]);
   check("preview: without formats or format shots, exactly the view's own platforms, in its own order",
     keys(ops.previewSlots(view({ platformScreenshots: { web: "w.png" } }, ["ios", "web"]), plain)) === "ios,web");
-  check("preview: web expands in place, and the unfiled shot is still reachable", keys(ops.previewSlots(full, formats)) === "ios,web:mobile,web:desktop,web", keys(ops.previewSlots(full, formats)));
-  check("preview: shots in a format the product no longer declares stay reachable", keys(ops.previewSlots(full, plain)) === "ios,web,web:mobile,web:desktop", keys(ops.previewSlots(full, plain)));
+  check("preview: web expands in place, and the unfiled shot is still reachable", keys(ops.previewSlots(full, formats)) === "ios,web:mobile,web:desktop,web,android", keys(ops.previewSlots(full, formats)));
+  check("preview: shots in a format the product no longer declares stay reachable", keys(ops.previewSlots(full, plain)) === "ios,web,android,web:mobile,web:desktop", keys(ops.previewSlots(full, plain)));
   check("preview: an empty undeclared format is not listed",
     keys(ops.previewSlots(view({ webFormatScreenshots: { mobile: "m.png" } }), { ...formats, web_formats: ["mobile"] })) === "web:mobile");
+}
+
+// --- the preview opens on the picture the card shows -------------------------
+{
+  const native = { ...formats, platforms: ["web"] };
+  for (const [why, node, product, opened, listed] of [
+    ["the only shot is on a platform the view does not list", view({ platformScreenshots: { ios: "i.png" } }), native, "ios", "web:mobile,web:desktop,ios"],
+    ["the same, in a project without formats", view({ platformScreenshots: { ios: "i.png" } }), null, "ios", "web,ios"],
+    ["a declared platform is empty beside an undeclared filled one", view({ platformScreenshots: { android: "a.png" } }, ["ios", "web"]), plain, "android", "ios,web,android"],
+    ["a listed platform the product leaves out has a shot too", view({ platformScreenshots: { android: "a.png" }, webFormatScreenshots: { desktop: "d.png" } }, ["android", "web"]), native, "web:desktop", "android,web:mobile,web:desktop"],
+    ["every shot is on a declared platform", view({ platformScreenshots: { web: "w.png", ios: "i.png" } }, ["ios", "web"]), plain, "ios", "ios,web"],
+  ]) {
+    const slots = ops.previewSlots(node, product);
+    const cover = typeof coverSlotOf === "function" ? coverSlotOf(node, product) : undefined;
+    check(`preview: ${why} — the slots`, keys(slots) === listed, keys(slots));
+    check(`preview: ${why} — opens on the card's shot`,
+      cover !== undefined && keys([cover]) === opened && shotAt(node, cover) === coverShotOf(node, product) && keys(slots).split(",").includes(keys([cover])), cover);
+  }
+  check("preview: a view with no shot has no slot to open on", typeof coverSlotOf === "function" && coverSlotOf(view({}), plain) === undefined);
+  const journey = readFileSync(join(__dirname, "../../components/maps/JourneyMap.tsx"), "utf8");
+  check("preview: the Journey card opens the dialog on its cover's slot", /setZoomSlot\(coverSlotOf\(node, scopedProduct\(node, scope\)\)\)/.test(journey));
 }
 
 // --- control names -----------------------------------------------------------

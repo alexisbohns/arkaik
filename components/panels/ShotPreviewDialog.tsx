@@ -16,7 +16,7 @@ import {
   STATUS_STYLES,
   STATUS_LABELS,
 } from "@/components/graph/nodes/node-styles";
-import { slotLabel } from "@/lib/config/platforms";
+import { platformLabel, slotLabel } from "@/lib/config/platforms";
 import type { StatusId } from "@/lib/config/statuses";
 import type { Node, PlatformStatusMap, PlatformNotesMap } from "@/lib/data/types";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
@@ -55,7 +55,8 @@ export function ShotPreviewDialog({
   const platformStatuses: PlatformStatusMap = (node?.metadata?.platformStatuses as PlatformStatusMap) ?? {};
   const platformNotes: PlatformNotesMap = (node?.metadata?.platformNotes as PlatformNotesMap) ?? {};
 
-  const multi = (node?.platforms ?? []).length > 1;
+  // Counted over the slots: a shot on a platform the node does not list is paged too.
+  const multi = new Set(slots.map((slot) => slot.platform)).size > 1;
   const filled = node ? slots.filter((slot) => shotAt(node, slot) !== undefined) : [];
   const opening = initialSlot ?? filled[0] ?? slots[0] ?? NO_SLOT;
 
@@ -123,6 +124,8 @@ export function ShotPreviewDialog({
 
   const currentScreenshot = node && shotAt(node, activeSlot);
   // Status and notes belong to the platform: every web format shows the same ones.
+  // A platform the node does not list has a picture here, but no status of its own.
+  const listed = node?.platforms.includes(activeSlot.platform) ?? false;
   const currentStatus = platformStatuses[activeSlot.platform] ?? node?.status ?? ("idea" as StatusId);
   const currentNotes = platformNotes[activeSlot.platform] ?? "";
   const StatusIcon = STATUS_ICONS[currentStatus] ?? STATUS_ICONS.idea;
@@ -148,10 +151,14 @@ export function ShotPreviewDialog({
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
           <span className={FIELD_LABEL_CLASS}>Status</span>
-          <span className="inline-flex items-center gap-1.5 text-xs">
-            <StatusIcon className={`size-3.5 ${statusStyles.badge}`} />
-            {STATUS_LABELS[currentStatus]}
-          </span>
+          {listed ? (
+            <span className="inline-flex items-center gap-1.5 text-xs">
+              <StatusIcon className={`size-3.5 ${statusStyles.badge}`} />
+              {STATUS_LABELS[currentStatus]}
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground">Not on {platformLabel(activeSlot.platform)}</span>
+          )}
         </div>
       </div>
 

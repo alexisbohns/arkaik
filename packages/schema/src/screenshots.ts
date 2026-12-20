@@ -216,8 +216,8 @@ export function filledSlots(node: Pick<Node, "metadata">): ShotSlot[] {
 }
 
 /**
- * The shot that stands for a view on a card: the first expected slot that has
- * one, else the first remaining stored shot (`filledSlots` order) — an unfiled
+ * The slot whose shot stands for a view on a card: the first expected slot that
+ * has one, else the first remaining stored shot (`filledSlots` order) — an unfiled
  * web shot, or one on a platform the product no longer lists. Undefined when
  * the view has none.
  *
@@ -228,14 +228,16 @@ export function filledSlots(node: Pick<Node, "metadata">): ShotSlot[] {
  * shows iOS. A repeated or malformed `platforms` array never throws: repeats
  * count at their first position and a non-array declares nothing.
  */
-export function coverShotOf(node: Pick<Node, "platforms" | "metadata">, product: ProductDefinition | null | undefined): string | undefined {
+export function coverSlotOf(node: Pick<Node, "platforms" | "metadata">, product: ProductDefinition | null | undefined): ShotSlot | undefined {
   const declared: unknown[] = Array.isArray(node.platforms) ? node.platforms : [];
   const expected = effectiveNodePlatforms(node, product).sort((a, b) => declared.indexOf(a) - declared.indexOf(b));
-  for (const slot of [...platformSlots(expected, productWebFormats(product)), ...filledSlots(node)]) {
-    const shot = shotAt(node, slot);
-    if (shot !== undefined) return shot;
-  }
-  return undefined;
+  return [...platformSlots(expected, productWebFormats(product)), ...filledSlots(node)].find((slot) => shotAt(node, slot) !== undefined);
+}
+
+/** The shot in {@link coverSlotOf}'s slot: the picture a card shows. */
+export function coverShotOf(node: Pick<Node, "platforms" | "metadata">, product: ProductDefinition | null | undefined): string | undefined {
+  const slot = coverSlotOf(node, product);
+  return slot && shotAt(node, slot);
 }
 
 /**
