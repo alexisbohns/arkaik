@@ -812,6 +812,15 @@ async function main() {
       state.uploads.length === 1 && formatOps.length === 1 && formatOps[0].op === "record_screenshot" && formatOps[0].format === "mobile" && formatOps[0].form === "url" && formatOps[0].value === uploadBody?.url,
       JSON.stringify({ ops: formatOps, res: recordedFormatFile.responses.find((r) => r.id === 48) }),
     );
+    state.uploads.length = 0;
+    state.receivedOps.length = 0;
+    const misplaced = await rpc(remoteEnv, [], [initialize, call(49, "record_screenshot", { node_id: "V-home", platform: "ios", format: "mobile", file: pngPath })]);
+    const misplacedText = misplaced.responses.find((r) => r.id === 49)?.result?.content?.[0]?.text ?? "";
+    check(
+      "record_screenshot refuses a format on a native platform before uploading the file",
+      isError(misplaced.responses, 49) && /format_not_applicable/.test(misplacedText) && state.uploads.length === 0 && state.receivedOps.length === 0,
+      JSON.stringify({ uploads: state.uploads.length, ops: state.receivedOps, text: misplacedText }),
+    );
     check("without a format the recorded op carries no format key", recordedOps.length === 1 && !("format" in recordedOps[0]), JSON.stringify(recordedOps));
 
     state.uploads.length = 0;

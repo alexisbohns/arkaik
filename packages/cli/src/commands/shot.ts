@@ -30,6 +30,7 @@ import { dirname, join, resolve } from "node:path";
 
 import {
   FORMAT_IDS,
+  formatRefusal,
   MAX_SCREENSHOT_UPLOAD_BYTES,
   PLATFORM_IDS,
   applyOps,
@@ -321,6 +322,19 @@ async function runHosted(input: HostedInput): Promise<RunShotResult> {
       return { ok: false };
     }
     fileBytes.set(e.file, problem);
+  }
+
+  // The door refuses a format on a native platform and the whole batch with it; say so before anything is uploaded.
+  let misplaced = false;
+  for (const e of entries) {
+    const refusal = formatRefusal(e.platform, e.format);
+    if (refusal === null) continue;
+    errorLog(`refused: ${slotLabel(e)} — ${refusal.code} (${refusal.message})`);
+    misplaced = true;
+  }
+  if (misplaced) {
+    errorLog("Nothing was recorded or uploaded: a refused entry refuses the whole batch.");
+    return { ok: false };
   }
 
   if (dryRun) {

@@ -88,6 +88,9 @@ check("detail is capped at 2000 characters", isError(parseScreenshotEntries({ en
 {
   const dup = parseScreenshotEntries({ entries: [entry({ platform: "web", format: "mobile" }), entry({ platform: "web", format: "mobile", url: "https://s/b.png" })] });
   check("a repeated format slot is refused naming the slot", isError(dup) && /repeats V-home@web:mobile/.test(dup.error), JSON.stringify(dup));
+  const plainDup = parseScreenshotEntries({ entries: [entry(), entry({ url: "https://s/b.png" })] });
+  check("a repeat without a format keeps the original sentence word for word", isError(plainDup) && plainDup.error === "entries[1] repeats V-home@ios; each (node_id, platform) pair may appear once", JSON.stringify(plainDup));
+  check("a repeat with a format uses the slot wording", isError(dup) && dup.error === "entries[1] repeats V-home@web:mobile; each (node_id, platform or platform:format) slot may appear once", JSON.stringify(dup));
   const plainAndFormat = parseScreenshotEntries({ entries: [entry({ platform: "web" }), entry({ platform: "web", format: "mobile", url: "https://s/b.png" })] });
   check("the plain web slot and a web format are different slots", Array.isArray(plainAndFormat), JSON.stringify(plainAndFormat));
 }

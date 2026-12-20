@@ -301,7 +301,20 @@ async function main() {
     rmSync(dir, { recursive: true, force: true });
   }
   {
-    // Uploads are content-addressed: each image gets the url of its own bytes, so the two formats of one view never share or overwrite an object.
+    const dir = linkedDir();
+    writeFileSync(path.join(dir, "home.png"), PNG);
+    writeFileSync(path.join(dir, "shots.json"), JSON.stringify([
+      { node_id: "V-home", platform: "web", file: "home.png" },
+      { node_id: "V-home", platform: "ios", format: "mobile", file: "home.png" },
+    ]));
+    const http = makeMockHttpClient(uploadThenDoor());
+    const out = [];
+    const result = await runShot(["--manifest", "shots.json", "--commit", "abc1234", "--order", "5"], { cwd: dir, env: { ARKAIK_TOKEN: "t" }, httpClient: http, log: (m) => out.push(m), errorLog: (m) => out.push(m) });
+    check("formats hosted file: a format on a native platform is refused before any upload, naming the slot", result.ok === false && http.calls.length === 0 && out.some((m) => /refused: V-home@ios:mobile — format_not_applicable/.test(m)), () => `${out.join("\n")} ${JSON.stringify(http.calls.map((c) => c.url))}`);
+    rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    // The mock numbers its uploads, so this proves the CLI records each format's own uploaded url, not that the server is content-addressed (the assets route tests cover that).
     const PNG_M = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 1, 1]);
     const PNG_D = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 2, 2]);
     const dir = linkedDir();

@@ -116,7 +116,13 @@ export function parseScreenshotEntries(body: unknown): ScreenshotEntry[] | { err
     // A slot, not a platform: mobile and desktop of one view are two entries; `web` and `web:mobile` too.
     // `slotKeyOf` for every valid slot; spelled out so `ios` + `mobile` (refused later, with its index) cannot read as `web:mobile`.
     const key = `${e.node_id}@${e.format === undefined ? e.platform : `${e.platform}:${e.format}`}`;
-    if (seen.has(key)) return { error: `entries[${index}] repeats ${key}; each (node_id, platform or platform:format) slot may appear once` };
+    if (seen.has(key)) {
+      return {
+        error: e.format === undefined
+          ? `entries[${index}] repeats ${key}; each (node_id, platform) pair may appear once`
+          : `entries[${index}] repeats ${key}; each (node_id, platform or platform:format) slot may appear once`,
+      };
+    }
     seen.add(key);
     parsed.push({
       node_id: e.node_id,

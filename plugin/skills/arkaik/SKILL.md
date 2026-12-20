@@ -1,6 +1,6 @@
 ---
 name: arkaik
-version: 3.2.0
+version: 3.3.0
 description: >
   Maintain the Arkaik product graph map for {{PRODUCT_NAME}} — add, update, or
   remove nodes and edges in the ProjectBundle JSON that describes its screens,
@@ -108,7 +108,7 @@ Each graph operation has a matching event. Append one line per operation:
 | Remove a node | `node.deleted` (`node_id`) — **implies** cascade removal of its edges; do NOT also emit `edge.removed` for those |
 | Remove an edge on its own (node stays) | `edge.removed` (`edge_id`) |
 | Attach / detach an external reference | `ref.added` / `ref.removed` |
-| Record a screenshot for one platform (or one `format` of `web`) | `screenshot.recorded` (`node_id`, `platform`, `format?`, `source`, `form`, `url?`, `commit?`, `order?`) — through the `record_screenshot` tool/op, never by patching `metadata.platformScreenshots` (a slot patched through `update_node` is the legacy path and the validator warns `screenshot-untracked`) |
+| Record a screenshot for one platform (or one `format` of `web`) | `screenshot.recorded` (`node_id`, `platform`, `format?`, `source`, `form`, `url?`, `commit?`, `order?`) — through the `record_screenshot` tool/op, never by patching `metadata.platformScreenshots` or `metadata.webFormatScreenshots` (a slot patched through `update_node` is the legacy path and the validator warns `screenshot-untracked`) |
 | Clear a screenshot | `screenshot.removed` (`node_id`, `platform`, `format?`) — through `remove_screenshot` |
 
 Other event types you may append when the change warrants it: `release.tagged`
@@ -349,8 +349,8 @@ platform is dropped from every display anyway and only earns you a
 can list `"web_formats": ["mobile", "desktop"]`, and each of its views then holds
 a screenshot per format — still one `web` status, since a format never has one.
 Declare it only when both layouts are worth a capture; otherwise leave it out and
-the product keeps one `web` screenshot. A PWA is `web` with formats, never `ios`
-or `android`. Record each shot with `record_screenshot`'s `format`, or the
+the product keeps one `web` screenshot. A PWA is `web`, with or without formats, never
+`ios` or `android`. Record each shot with `record_screenshot`'s `format`, or the
 `arkaik shot` command's `--format` — see the schema reference's `ProductDefinition`.
 
 **An anchorless acceptance should name its product.** An acceptance with zero

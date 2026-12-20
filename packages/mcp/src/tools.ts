@@ -8,6 +8,7 @@
 import {
   EDGE_TYPE_IDS,
   FORMAT_IDS,
+  formatRefusal,
   MAX_SCREENSHOT_UPLOAD_BYTES,
   PLATFORM_IDS,
   SPECIES_IDS,
@@ -655,7 +656,7 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
     {
       name: "record_screenshot",
       description:
-        "Record a screenshot for one slot of a view or acceptance (screenshot.recorded): a platform, or — for web, when the product captures both layouts — one `format` (mobile or desktop) of it. Give `form` and `value` — url (https), path (relative to the bundle) or data (an image data URI) — or, on a hosted project, `file` instead: a local image that is uploaded to the project's private storage first and recorded by its url. Source is manual; CI posts through the screenshots door. Never patch metadata.platformScreenshots with update_node.",
+        "Record a screenshot for one slot of a view or acceptance (screenshot.recorded): a platform, or — for web, when the product captures both layouts — one `format` (mobile or desktop) of it. Give `form` and `value` — url (https), path (relative to the bundle) or data (an image data URI) — or, on a hosted project, `file` instead: a local image that is uploaded to the project's private storage first and recorded by its url. Source is manual; CI posts through the screenshots door. Never patch metadata.platformScreenshots or metadata.webFormatScreenshots with update_node.",
       inputSchema: {
         type: "object",
         properties: {
@@ -675,6 +676,9 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
       const nodeId = requireString(args, "node_id");
       const platform = requirePlatform(args);
       const format = optionalFormat(args);
+      // Before any upload: a format that cannot name a slot must not leave an unused private object behind.
+      const misplaced = formatRefusal(platform, format.format);
+      if (misplaced) throw new ToolError(`${misplaced.code}: ${misplaced.message}`);
       let form: "url" | "path" | "data";
       let value: string;
       if (args.file !== undefined) {
