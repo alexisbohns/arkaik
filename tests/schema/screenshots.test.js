@@ -459,6 +459,23 @@ check("a data-form event with a filled slot: no diagnostic", untracked(crossChec
   check("cover skips an empty expected slot", coverShotOf(shots({ ios: "i.png" }, { mobile: "" }), both) === "i.png");
   check("cover is undefined with none", coverShotOf(shots({}, {}), both) === undefined && coverShotOf(node(["web"], {}), null) === undefined);
   check("with no product, cover reads the plain web slot, not a format", coverShotOf(node(["web"], { platformScreenshots: { web: "w.png" }, webFormatScreenshots: { mobile: "m.png" } }), null) === "w.png");
+  // The cover follows the node's own declared platform order (web expanded in place), so a
+  // project with no formats keeps the cover it always had; shotSlotsOf's own order is unchanged.
+  const iosWeb = (platforms, metadata) => node(platforms, metadata);
+  const both2 = { platformScreenshots: { web: "w.png", ios: "i.png" } };
+  check("declared order: ['ios','web'] with both shots covers with iOS", coverShotOf(iosWeb(["ios", "web"], both2), noFormats) === "i.png");
+  check("declared order: ['web','ios'] with both shots covers with web", coverShotOf(iosWeb(["web", "ios"], both2), noFormats) === "w.png");
+  check("declared order: ['ios','web'] with formats and an iOS shot still covers with iOS", coverShotOf(iosWeb(["ios", "web"], { ...both2, webFormatScreenshots: { mobile: "m.png" } }), both) === "i.png");
+  check("declared order: ['ios','web'] with formats and no iOS shot covers with mobile", coverShotOf(iosWeb(["ios", "web"], { webFormatScreenshots: { mobile: "m.png", desktop: "d.png" } }), both) === "m.png");
+  check("declared order: a platform outside the menu is not expected, but still the last resort", coverShotOf(iosWeb(["android", "web"], { platformScreenshots: { android: "a.png" }, webFormatScreenshots: { desktop: "d.png" } }), both) === "d.png");
+  check("shotSlotsOf keeps PLATFORM_IDS order whatever the node declares", keys(shotSlotsOf(node(["ios", "web"]), both)) === "web:mobile,web:desktop,ios");
+  check("a repeated or malformed platforms array never throws and still finds a stored shot", (() => {
+    try {
+      return coverShotOf(iosWeb(["ios", "ios", "web", 7, null], both2), noFormats) === "i.png"
+        && coverShotOf(iosWeb("nope", both2), noFormats) === "w.png"
+        && coverShotOf(iosWeb(undefined, both2), both) === "w.png";
+    } catch { return false; }
+  })());
 }
 
 {

@@ -217,12 +217,21 @@ export function filledSlots(node: Pick<Node, "metadata">): ShotSlot[] {
 
 /**
  * The shot that stands for a view on a card: the first expected slot that has
- * one (`shotSlotsOf` order, so `web` mobile before desktop), else the first
- * remaining stored shot (`filledSlots` order) — an unfiled web shot, or one on
- * a platform the product no longer lists. Undefined when the view has none.
+ * one, else the first remaining stored shot (`filledSlots` order) — an unfiled
+ * web shot, or one on a platform the product no longer lists. Undefined when
+ * the view has none.
+ *
+ * The expected slots are tried in the order **the node declares its
+ * platforms**, with `web` expanded in place (mobile, then desktop) — not in
+ * `shotSlotsOf`'s `PLATFORM_IDS` order. A project with no formats therefore
+ * keeps the cover it has always had: a view `["ios","web"]` with both shots
+ * shows iOS. A repeated or malformed `platforms` array never throws: repeats
+ * count at their first position and a non-array declares nothing.
  */
 export function coverShotOf(node: Pick<Node, "platforms" | "metadata">, product: ProductDefinition | null | undefined): string | undefined {
-  for (const slot of [...shotSlotsOf(node, product), ...filledSlots(node)]) {
+  const declared: unknown[] = Array.isArray(node.platforms) ? node.platforms : [];
+  const expected = effectiveNodePlatforms(node, product).sort((a, b) => declared.indexOf(a) - declared.indexOf(b));
+  for (const slot of [...platformSlots(expected, productWebFormats(product)), ...filledSlots(node)]) {
     const shot = shotAt(node, slot);
     if (shot !== undefined) return shot;
   }

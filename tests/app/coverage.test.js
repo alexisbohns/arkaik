@@ -207,6 +207,19 @@ assert(
   ),
   "a view whose only shot is a web format shot has a screenshot; an empty or malformed map is no shot",
 );
+// A value under a key that is no slot (an unknown platform or format) is not a screenshot.
+const unknownKeyNodes = [
+  { id: "V-tv", project_id: "p", species: "view", title: "T", status: "live", platforms: ["web"], metadata: { platformScreenshots: { tvos: "https://shots.example/t.png" } } },
+  { id: "V-tablet", project_id: "p", species: "view", title: "B", status: "live", platforms: ["web"], metadata: { webFormatScreenshots: { tablet: "https://shots.example/b.png" } } },
+  { id: "V-known", project_id: "p", species: "view", title: "K", status: "live", platforms: ["web"], metadata: { platformScreenshots: { tvos: "https://shots.example/t.png", ios: "https://shots.example/i.png" } } },
+];
+assert(
+  eq(
+    computeHealthIndicators(unknownKeyNodes, [], []).find((indicator) => indicator.id === "views-without-screenshot").nodeIds,
+    ["V-tablet", "V-tv"],
+  ),
+  "a shot stored under an unknown platform or format key does not count; a known slot beside it still does",
+);
 assert(
   eq(byId.get("nodes-without-description").nodeIds, ["DM-loose", "V-bare"]),
   "whitespace-only descriptions count as missing; ids sorted",

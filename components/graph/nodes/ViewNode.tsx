@@ -10,6 +10,7 @@ import type { NodeMetadata, PlatformStatusMap } from "@/lib/data/types";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { blockedByOf } from "@/lib/utils/blocked";
+import { cardShotUrl } from "@/lib/utils/journey-card-size";
 import { scopedPlatforms } from "@/lib/utils/product-scope";
 import type { NodeFindingSummary } from "@/lib/utils/quality";
 import { useCanvasProductScope } from "../canvas-scope";
@@ -152,7 +153,7 @@ function ViewNodeComponent({ data }: NodeProps) {
   // The builder's one cover answer (`coverShotOf`: expected slots first, then
   // any stored shot) — the height estimate reads the same field, so the layout
   // reserves exactly the image drawn here.
-  const shotUrl = typeof data.shotUrl === "string" && data.shotUrl !== "" ? data.shotUrl : undefined;
+  const shotUrl = cardShotUrl(data);
   const findingSummary = data.findingSummary as NodeFindingSummary | undefined;
   const onOpenDetails = data.onOpenDetails as (() => void) | undefined;
   const onZoomShot = data.onZoomShot as (() => void) | undefined;

@@ -387,8 +387,15 @@ export function scopedPlatforms(
  * wrong formats. {@link scopedPlatforms} passes no graph, so its answers are
  * what they were before formats existed.
  */
+// Two signatures: without a graph no `id` is read, so a card's data (which has none) may ask; with
+// one, the derived step needs the node's id, so the type demands it rather than skipping silently.
+export function scopedProduct(node: Pick<Node, "species" | "metadata">, scope: ProductScope): ProductDefinition | null;
 export function scopedProduct(
-  // `id` is optional because only the derived step reads it, and that step needs a graph.
+  node: Pick<Node, "id" | "species" | "metadata">,
+  scope: ProductScope,
+  graph?: ProductGraph,
+): ProductDefinition | null;
+export function scopedProduct(
   node: Pick<Node, "species" | "metadata"> & { id?: string },
   scope: ProductScope,
   graph?: ProductGraph,

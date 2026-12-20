@@ -273,7 +273,7 @@ The Overview answers *"where does this product stand?"* — a dashboard of pure 
 | Indicator | Rule |
 |---|---|
 | `unreachable-from-root` | Flow/view ids not reached by a **directed** BFS over `composes` edges (source → target) from `project.root_node_id`. Directed is the Journey's own traversal direction — an undirected walk would absolve an orphan flow that merely composes *into* reachable views (§ Orphans). Data models and API endpoints are out of scope (composes never reaches them). Unset or unresolvable root → zero findings, never an error — the § Subgraph Algorithm rule-4 posture |
-| `views-without-screenshot` | Views with no filled screenshot slot: no non-empty `metadata.platformScreenshots` value and no non-empty `metadata.webFormatScreenshots` value. Any one slot counts; a missing format is the Screens map's concern, not health's |
+| `views-without-screenshot` | Views with no filled screenshot slot. A slot is a known platform (`web`, `ios`, `android`) in `metadata.platformScreenshots`, or a known format (`mobile`, `desktop`) in `metadata.webFormatScreenshots`; it is filled by a non-empty string. Any one filled slot counts. A value under any other key (an unknown platform or format) is not a slot and does not count, and a missing format is the Screens map's concern, not health's |
 | `nodes-without-description` | Nodes whose `description` is absent or whitespace |
 | `disconnected-nodes` | Nodes appearing in no edge as source or target |
 | `open-backlog` | `computeBacklog(...).items.length` — journal ideas/requests not realized as snapshot nodes |

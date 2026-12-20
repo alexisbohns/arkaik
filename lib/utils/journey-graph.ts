@@ -201,10 +201,12 @@ export interface JourneyGraphParams {
   nodeFindings?: ReadonlyMap<string, NodeFindingSummary>;
   /**
    * The scope each view's own product is read through, for the screen formats its
-   * cover is picked from. Optional: without one a view is read against no
-   * product, which still finds any stored shot.
+   * cover is picked from. Required, and nullable on purpose: a caller must say
+   * it has none (`null` reads every view against no product, which still finds
+   * any stored shot) — an optional field is how the canvas once dropped it
+   * without anyone noticing.
    */
-  scope?: ProductScope;
+  scope: ProductScope | null;
   handlers?: JourneyGraphHandlers;
 }
 
@@ -792,6 +794,8 @@ export function computeMapCounts(
     // making the count depend on a stored preference.
     display: DEFAULT_MAP_DISPLAY,
     viewApiRelationsByViewId: EMPTY_VIEW_API_RELATIONS,
+    // Counting draws no covers, so which product they would be read through is moot.
+    scope: null,
   });
   return { nodes: built.nodes.length, edges: built.edges.length };
 }

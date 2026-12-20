@@ -9,6 +9,15 @@ const CARD_CHROME_HEIGHT = 56;
 const CARD_GAP = 12; // gap-3 between a card's stacked blocks
 
 /**
+ * The cover the builder chose for a view card (`data.shotUrl`), or undefined.
+ * The one reader of that field: `ViewNode` draws it and the estimate below
+ * reserves its height, so the two cannot disagree about whether it is there.
+ */
+export function cardShotUrl(data: Record<string, unknown>): string | undefined {
+  return typeof data.shotUrl === "string" && data.shotUrl !== "" ? data.shotUrl : undefined;
+}
+
+/**
  * The size a Journey card will render at, summed block by block from the same
  * `data` the component reads — an estimate the canvas replaces with the
  * measured size as soon as React Flow reports one, so a drift here costs one
@@ -34,8 +43,7 @@ export function estimateJourneyCardSize(node: Pick<Node, "type" | "data">): Size
     case "view": {
       const display = data.display as Record<string, unknown> | undefined;
       const platforms = (data.platforms as string[] | undefined) ?? [];
-      // The builder's one cover answer (`coverShotOf`); `ViewNode` reads the same field.
-      const hasScreenshot = typeof data.shotUrl === "string" && data.shotUrl !== "";
+      const hasScreenshot = cardShotUrl(data) !== undefined;
       const hasCover = typeof data.coverUrl === "string";
       const showsImage = display?.images !== false && (hasScreenshot || hasCover);
       const showsRows = display?.view_platforms === "rows" && platforms.length > 0;

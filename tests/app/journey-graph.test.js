@@ -550,7 +550,7 @@ assert(
       expandedFlows: new Set(),
       display: { images: true, flow_platforms: "bars", view_platforms: "chips" },
       viewApiRelationsByViewId: new Map(),
-      ...(scope ? { scope } : {}),
+      scope: scope ?? null,
     });
     const card = graph.nodes.find((candidate) => candidate.id === node.id);
     return { card, height: estimateJourneyCardSize(card).height };
@@ -576,11 +576,11 @@ assert(
   assert(both.card.data.shotUrl === M, "mobile stands for the view before desktop");
 
   const multi = resolveProductScope({ project: formatProject }, "multi");
-  const iosAndDesktop = cover(
-    view("V-m", "multi", ["ios", "web"], { platformScreenshots: { ios: "https://shots.example/i.png" }, webFormatScreenshots: { desktop: D } }),
-    multi,
-  );
-  assert(iosAndDesktop.card.data.shotUrl === D, "an expected web format slot comes before iOS (platform order, then format order)");
+  const shotsOf = { platformScreenshots: { ios: "https://shots.example/i.png" }, webFormatScreenshots: { desktop: D } };
+  const webFirst = cover(view("V-m", "multi", ["web", "ios"], shotsOf), multi);
+  assert(webFirst.card.data.shotUrl === D, "declared ['web','ios']: web expands in place, so its desktop format comes before iOS");
+  const iosFirst = cover(view("V-i", "multi", ["ios", "web"], shotsOf), multi);
+  assert(iosFirst.card.data.shotUrl === "https://shots.example/i.png", "declared ['ios','web']: the cover follows the view's own platform order, so iOS comes first");
 
   const unfiled = cover(view("V-u", "jeu", ["web"], { platformScreenshots: { web: "https://shots.example/u.png" } }), gameScope);
   assert(

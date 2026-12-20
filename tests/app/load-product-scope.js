@@ -73,14 +73,15 @@ function loadProductScope() {
   for (const [, outName] of MODULES) {
     delete require.cache[path.join(BUILD_DIR, `${outName}.js`)];
   }
+  const platforms = require(path.join(BUILD_DIR, "platforms.js"));
   return {
     ...require(path.join(BUILD_DIR, "product-scope.js")),
     ...require(path.join(BUILD_DIR, "product-scope-store.js")),
     ...require(path.join(BUILD_DIR, "product-membership.js")),
     // Picked, not spread: the slot vocabulary (`FORMATS`, `slotLabel`) lives
     // beside `PLATFORMS`, and the rest of that module is not this suite's.
-    FORMATS: require(path.join(BUILD_DIR, "platforms.js")).FORMATS,
-    slotLabel: require(path.join(BUILD_DIR, "platforms.js")).slotLabel,
+    FORMATS: platforms.FORMATS,
+    slotLabel: platforms.slotLabel,
     // Picked, not spread: platform-status exports a `getRollupPlatforms` and a
     // pile of status helpers that have no business shadowing anything here.
     scopedRollupPlatforms: require(path.join(BUILD_DIR, "platform-status.js")).scopedRollupPlatforms,
