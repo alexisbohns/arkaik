@@ -241,6 +241,9 @@ batch holds at most 500 ops.
 - Refiling stamps the journal event with today's date. The shot keeps its own
   date in `webFormatScreenshotMeta`, which is what the app reads.
 - A refiled manual shot does not carry the old slot's CI watermark.
+- "Filing never replaces a picture" is judged on the client's copy of the node.
+  When someone else fills the same slot moments earlier, the filing can still
+  overwrite it. URL shots stay in the journal.
 
 ## Shipping
 

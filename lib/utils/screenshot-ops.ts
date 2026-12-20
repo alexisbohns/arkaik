@@ -59,12 +59,16 @@ function shotMetaAt(node: Pick<Node, "metadata">, slot: ShotSlot): PlatformScree
  * File the plain web shot under `format`: record it there with its own date and
  * provenance, then clear the plain slot. The two ops MUST go in one batch.
  * `null` when there is nothing to file or the target already holds a shot,
- * since filing never replaces a picture.
+ * since filing never replaces a picture. That is judged on the client's copy of
+ * the node: when someone else fills the same slot moments earlier, the filing
+ * can still overwrite it (a URL shot stays in the journal).
  *
- * The shot stays `ci` only when that record is sure to be accepted: it needs
- * its commit and order, and an order the target's CI watermark does not
- * already exceed. Otherwise it is refiled as `manual`, which is always
- * accepted — a skipped record followed by the remove would delete the picture.
+ * The shot stays `ci` only with its commit and order, and an order the target's
+ * CI watermark does not already exceed. Otherwise it is refiled as `manual`,
+ * which is never skipped as out of date — a skipped record followed by the
+ * remove would delete the picture. Either can still be REFUSED (a legacy
+ * `http://` value, a node that does not list `web`); a refusal throws, so the
+ * whole batch fails and the picture stays where it was.
  */
 export function fileShotOps(node: Node, format: FormatId): ScreenshotPanelOp[] | null {
   const value = shotAt(node, PLAIN_WEB);
@@ -86,6 +90,33 @@ export function fileShotOps(node: Node, format: FormatId): ScreenshotPanelOp[] |
       ? { ...shot, source: "ci", commit: meta.commit, order: meta.order, ...ts }
       : { ...shot, source: "manual", ...ts };
   return [record, { op: "remove_screenshot", node_id: node.id, platform: "web" }];
+}
+
+const REFUSED = {
+  record: "Could not save the screenshot",
+  remove: "Could not remove the screenshot",
+  file: "Could not set the screenshot's format",
+} as const;
+
+/**
+ * Send one batch and answer whether it landed. A failure is told to `refuse` in
+ * words, with the reason when there is one, and never thrown: the callers are
+ * event handlers, where a rejection would reach nobody.
+ */
+export async function sendShotOps(
+  action: keyof typeof REFUSED,
+  ops: ScreenshotPanelOp[],
+  send: (ops: ScreenshotPanelOp[]) => Promise<void> | void,
+  refuse: (message: string) => void,
+): Promise<boolean> {
+  try {
+    await send(ops);
+    return true;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "";
+    refuse(reason ? `${REFUSED[action]}: ${reason}` : `${REFUSED[action]}.`);
+    return false;
+  }
 }
 
 /**
@@ -176,6 +207,53 @@ export function shotControlNames(slot: ShotSlot, multiPlatform: boolean) {
     url: `Screenshot URL${suffix}`,
     remove: "Remove screenshot",
   };
+}
+
+const UNFILED_NOUN = "screenshot with no format yet";
+
+/**
+ * How every surface words a web shot that has no format yet: the label over it,
+ * the noun for running text, and the names of its image and controls (it has no
+ * place to add one, so `upload` and `url` are never read).
+ */
+export const UNFILED_SHOT = {
+  label: "No format yet",
+  noun: UNFILED_NOUN,
+  names: {
+    ...shotControlNames(PLAIN_WEB, false),
+    image: "Screenshot with no format yet",
+    open: `Open the ${UNFILED_NOUN} larger`,
+    remove: `Remove the ${UNFILED_NOUN}`,
+  },
+};
+
+export interface ReadShot {
+  key: ShotSlotKey;
+  src: string;
+  /** Shown over the image. Absent on a plain slot, whose row already names the platform. */
+  name?: string;
+  alt: string;
+}
+
+/**
+ * One platform's shots for a read-only list, an unfiled one first. A plain slot
+ * names its platform whenever the row does (`platformNamed`); a format names it
+ * only when the scope has several, as the editable panel does.
+ */
+export function readShots(
+  panel: PanelShots,
+  platform: PlatformId,
+  { platformNamed, multiPlatform }: { platformNamed: boolean; multiPlatform: boolean },
+): ReadShot[] {
+  const own = panel.slots.flatMap((slot): ReadShot[] => {
+    const key = slotKeyOf(slot);
+    const src = panel.shots[key];
+    if (slot.platform !== platform || !src) return [];
+    if (slot.format === null) return [{ key, src, alt: shotControlNames(slot, platformNamed).image }];
+    return [{ key, src, name: slotLabel(slot, false), alt: shotControlNames(slot, multiPlatform).image }];
+  });
+  if (platform !== "web" || !panel.unfiled) return own;
+  return [{ key: "web", src: panel.unfiled, name: UNFILED_SHOT.label, alt: UNFILED_SHOT.names.image }, ...own];
 }
 
 /**

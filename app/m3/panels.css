@@ -730,6 +730,11 @@
   gap: 0.375rem;
   min-width: 0;
 }
+:root .np-pv-slot:focus-visible {
+  border-radius: 1.25rem;
+  outline: 3px solid var(--md-secondary);
+  outline-offset: 2px;
+}
 :root .np-pv-slot-name {
   padding-inline: 0.5rem;
   font-size: 0.75rem;

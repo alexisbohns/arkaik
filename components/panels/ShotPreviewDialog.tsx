@@ -27,7 +27,7 @@ import { Button } from "@/components/ui/button";
 import { GUARDED_HOTKEY, useShortcut } from "@/lib/hooks/useShortcut";
 import { useJournal } from "@/lib/hooks/useJournal";
 import { useProjectId } from "@/lib/hooks/useProjectId";
-import { formatShotDate } from "@/lib/utils/screenshot-ops";
+import { formatShotDate, UNFILED_SHOT } from "@/lib/utils/screenshot-ops";
 
 export interface ShotPreviewDialogProps {
   open: boolean;
@@ -37,7 +37,7 @@ export interface ShotPreviewDialogProps {
   slots: ShotSlot[];
   /** Opened on; absent, the first slot holding a shot. */
   initialSlot?: ShotSlot;
-  /** The product declares web formats, so a plain web shot is one nobody has filed yet. */
+  /** The product declares web formats, so a plain web shot is an unfiled one. */
   hasFormats?: boolean;
 }
 
@@ -70,7 +70,7 @@ export function ShotPreviewDialog({
   }, [open, node?.id, initialKey]);
 
   const isUnfiled = (slot: ShotSlot) => hasFormats && slot.platform === "web" && slot.format === null;
-  const labelOf = (slot: ShotSlot) => (isUnfiled(slot) ? "No format yet" : slotLabel(slot, multi));
+  const labelOf = (slot: ShotSlot) => (isUnfiled(slot) ? UNFILED_SHOT.label : slotLabel(slot, multi));
   const iconOf = (slot: ShotSlot) => (slot.format === null ? PLATFORM_ICONS[slot.platform] : FORMAT_ICONS[slot.format]);
   // A step may land on another format of the same platform.
   const stepNoun = slots.some((slot) => slot.format !== null) ? "screenshot" : "platform";
@@ -188,7 +188,7 @@ export function ShotPreviewDialog({
               className={`size-1.5 rounded-full transition-colors ${
                 slotKeyOf(slot) === activeKey ? "bg-foreground" : "bg-muted-foreground/30"
               }`}
-              aria-label={isUnfiled(slot) ? "View the screenshot with no format yet" : `View ${labelOf(slot)} screenshot`}
+              aria-label={isUnfiled(slot) ? `View the ${UNFILED_SHOT.noun}` : `View ${labelOf(slot)} screenshot`}
             />
           ))}
         </div>
@@ -217,7 +217,7 @@ export function ShotPreviewDialog({
             {currentScreenshot ? (
               <img
                 src={currentScreenshot}
-                alt={`${node.title} — ${isUnfiled(activeSlot) ? "screenshot with no format yet" : `${labelOf(activeSlot)} screenshot`}`}
+                alt={`${node.title} — ${isUnfiled(activeSlot) ? UNFILED_SHOT.noun : `${labelOf(activeSlot)} screenshot`}`}
                 className="max-h-[70vh] max-w-full object-contain rounded-md"
               />
             ) : (

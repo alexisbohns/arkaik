@@ -135,4 +135,53 @@ check("names: every control of a format names its slot", eq(ops.shotControlNames
 }), ops.shotControlNames(slot("web", "desktop"), true));
 check("names: a web-only product names the format alone", ops.shotControlNames(slot("web", "mobile"), false).upload === "Upload Mobile screenshot");
 
-process.exit(failures > 0 ? 1 : 0);
+// --- an unfiled shot's names, and what a read-only panel lists ----------------
+check("names: an unfiled shot is worded once, for every surface",
+  eq(ops.UNFILED_SHOT && [ops.UNFILED_SHOT.label, ops.UNFILED_SHOT.noun, ops.UNFILED_SHOT.names.image, ops.UNFILED_SHOT.names.remove],
+    ["No format yet", "screenshot with no format yet", "Screenshot with no format yet", "Remove the screenshot with no format yet"]));
+function readOnly(product, platforms, named, multi) {
+  const node = view({ platformScreenshots: { web: "w.png", ios: "i.png" }, webFormatScreenshots: { mobile: "m.png" } });
+  return ops.readShots(ops.panelShots(node, platforms, product), "web", { platformNamed: named, multiPlatform: multi }).map((s) => [s.name, s.alt]);
+}
+if (typeof ops.readShots !== "function") check("readShots exists", false);
+else {
+  check("read-only: a web-only product says “Mobile screenshot”, like the editable panel",
+    eq(readOnly(formats, ["web"], true, false), [["No format yet", "Screenshot with no format yet"], ["Mobile", "Mobile screenshot"]]), readOnly(formats, ["web"], true, false));
+  check("read-only: beside other platforms the format names its platform", readOnly(formats, ["web", "ios"], true, true)[1][1] === "Web mobile screenshot");
+  check("read-only: a plain slot keeps its wording, web-only or not",
+    eq(readOnly(null, ["web"], true, false), [[undefined, "Screenshot for Web"]]) && eq(readOnly(null, ["web", "ios"], true, true), [[undefined, "Screenshot for Web"]]));
+  check("read-only: a row that names no platform keeps the bare word", eq(readOnly(null, ["web"], false, false), [[undefined, "Screenshot"]]));
+}
+
+// --- a refused batch ---------------------------------------------------------
+async function refusals() {
+  if (typeof ops.sendShotOps !== "function") return check("sendShotOps exists", false);
+  const send = async (action, write) => {
+    const said = [];
+    const landed = await ops.sendShotOps(action, [{ op: "remove_screenshot", node_id: "V-home", platform: "web" }], write, (m) => said.push(m));
+    return { landed, said };
+  };
+  const ok = await send("record", async () => {});
+  check("a batch that lands answers true and says nothing", ok.landed === true && ok.said.length === 0, ok);
+  for (const [action, words] of [["record", "Could not save the screenshot"], ["remove", "Could not remove the screenshot"], ["file", "Could not set the screenshot's format"]]) {
+    const refused = await send(action, async () => { throw new Error("web is not a platform of V-home"); });
+    check(`a refused ${action} is said once, with its reason, and answers false`,
+      refused.landed === false && eq(refused.said, [`${words}: web is not a platform of V-home`]), refused);
+    const mute = await send(action, async () => { throw undefined; });
+    check(`…and without one when there is none (${action})`, mute.landed === false && eq(mute.said, [`${words}.`]), mute);
+  }
+  const sync = await send("remove", () => { throw new Error("no"); });
+  check("a writer that throws at once is caught too", sync.landed === false && sync.said.length === 1, sync);
+
+  // The two cases where an enabled filing button can never work.
+  for (const [why, node] of [
+    ["a legacy http:// value", view({ platformScreenshots: { web: "http://old.example/a.png" } })],
+    ["a view that does not list web", view({ platformScreenshots: { web: URL } }, ["ios"])],
+  ]) {
+    const said = [];
+    const landed = await ops.sendShotOps("file", ops.fileShotOps(node, "mobile"), (list) => { apply(node, list); }, (m) => said.push(m));
+    check(`filing ${why} is refused out loud`, landed === false && said.length === 1 && said[0].startsWith("Could not set the screenshot's format: "), said);
+  }
+}
+
+refusals().then(() => process.exit(failures > 0 ? 1 : 0));

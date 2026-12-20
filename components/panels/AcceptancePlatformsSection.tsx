@@ -1,9 +1,8 @@
 "use client";
 
 import { useMemo, type CSSProperties } from "react";
-import { slotKeyOf } from "@arkaik/schema";
 import type { Edge, Node, PlatformStatusMap } from "@/lib/data/types";
-import { slotLabel, type PlatformId } from "@/lib/config/platforms";
+import type { PlatformId } from "@/lib/config/platforms";
 import type { StatusId } from "@/lib/config/statuses";
 import { buildProductGraph, scopedProduct, type ProductScope } from "@/lib/utils/product-scope";
 import type { PromiseMark } from "@/lib/utils/acceptances-model";
@@ -16,7 +15,7 @@ import { PromiseMarkGlyph } from "@/components/acceptances/kit";
 import { PLATFORM_LABELS, STATUS_LABELS } from "@/components/graph/nodes/node-styles";
 import { StatusSelectItems } from "@/components/layout/StatusSelectItems";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { panelShots, platformFieldsPatch, shotControlNames, type PanelShots, type ScreenshotPanelOp } from "@/lib/utils/screenshot-ops";
+import { panelShots, platformFieldsPatch, readShots, type PanelShots, type ScreenshotPanelOp } from "@/lib/utils/screenshot-ops";
 import { useAcceptancePanel } from "@/lib/hooks/useAcceptancePanel";
 import { useScreenshotStaleness } from "@/lib/hooks/useScreenshotStaleness";
 import { useShotWrites } from "@/lib/hooks/useShotWrites";
@@ -125,7 +124,7 @@ export function AcceptancePlatformsSection({ node, scope, onUpdate, onScreenshot
             </div>
           </details>
         ) : (
-          <ReadNotes node={node} rows={rows} panel={panel} />
+          <ReadNotes node={node} rows={rows} panel={panel} scope={scope} />
         )}
       </div>
     </PanelGroup>
@@ -171,26 +170,17 @@ function StatusSelect({
 
 /**
  * Read-only notes and screenshots: text and images, no controls, nothing dead.
- * Every filled slot in the menu, a web shot with no format yet included.
+ * Every filled slot in the menu, an unfiled web shot included.
  */
-function ReadNotes({ node, rows, panel }: { node: Node; rows: Row[]; panel: PanelShots }) {
+function ReadNotes({ node, rows, panel, scope }: { node: Node; rows: Row[]; panel: PanelShots; scope: ProductScope }) {
   const notes = (node.metadata?.platformNotes ?? {}) as Partial<Record<PlatformId, string>>;
-
-  /** A platform's shots in the panel's order. A plain slot carries no name of its own: the row already says it. */
-  function shotsOf(target: PlatformId, multi: boolean) {
-    const own = panel.slots.flatMap((slot) => {
-      const src = panel.shots[slotKeyOf(slot)];
-      if (slot.platform !== target || !src) return [];
-      const name = slot.format === null ? undefined : slotLabel(slot, false);
-      return [{ key: slotKeyOf(slot), src, name, alt: shotControlNames(slot, multi).image }];
-    });
-    if (target !== "web" || !panel.unfiled) return own;
-    return [{ key: "web" as const, src: panel.unfiled, name: "No format yet", alt: "Screenshot with no format yet" }, ...own];
-  }
 
   const items = rows.flatMap((row) => {
     if (!row.target) return [];
-    const shots = shotsOf(row.target, row.mark.platform !== undefined);
+    const shots = readShots(panel, row.target, {
+      platformNamed: row.mark.platform !== null,
+      multiPlatform: scope.isMultiPlatform,
+    });
     return notes[row.target] || shots.length > 0 ? [{ target: row.target, name: row.name, shots }] : [];
   });
   if (items.length === 0) return null;

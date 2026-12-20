@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { toast } from "sonner";
 import type { FormatId, Node, ShotSlot } from "@arkaik/schema";
-import { fileShotOps, type ScreenshotPanelOp } from "@/lib/utils/screenshot-ops";
+import { fileShotOps, sendShotOps, type ScreenshotPanelOp } from "@/lib/utils/screenshot-ops";
 
 export interface ShotWrites {
   /**
@@ -11,9 +12,9 @@ export interface ShotWrites {
    * so a note typed during the window would overwrite the fresh slot.
    */
   busy: boolean;
-  onRecordScreenshot?: (slot: ShotSlot, form: "url" | "data", value: string) => void;
-  onRemoveScreenshot?: (slot: ShotSlot) => void;
-  onFileShot?: (format: FormatId) => void;
+  onRecordScreenshot?: (slot: ShotSlot, form: "url" | "data", value: string) => Promise<boolean>;
+  onRemoveScreenshot?: (slot: ShotSlot) => Promise<boolean>;
+  onFileShot?: (format: FormatId) => Promise<boolean>;
 }
 
 /** An op's address for a slot. A plain slot sends no `format` key at all: the door refuses a `null` one. */
@@ -26,6 +27,9 @@ function addressOf(slot: ShotSlot) {
  * shared by the view's and the acceptance's. Each one is a single batch through
  * `onScreenshot`. Without it (a read-only surface) there are no writers at all,
  * which is what makes the editor draw no control.
+ *
+ * Each writer answers whether the shot landed. A refusal is a toast, so a caller
+ * only has to hold back what should follow a success.
  */
 export function useShotWrites(
   node: Node,
@@ -37,10 +41,11 @@ export function useShotWrites(
   const busy = inFlight > 0;
   if (!onScreenshot) return { busy };
 
-  async function run(ops: ScreenshotPanelOp[]) {
+  const send = onScreenshot;
+  async function run(action: Parameters<typeof sendShotOps>[0], ops: ScreenshotPanelOp[]) {
     setInFlight((count) => count + 1);
     try {
-      await onScreenshot?.(ops);
+      return await sendShotOps(action, ops, send, (message) => toast.error(message));
     } finally {
       setInFlight((count) => count - 1);
     }
@@ -48,15 +53,12 @@ export function useShotWrites(
 
   return {
     busy,
-    onRecordScreenshot: (slot, form, value) => {
-      void run([{ op: "record_screenshot", node_id: node.id, ...addressOf(slot), source: "manual", form, value }]);
-    },
-    onRemoveScreenshot: (slot) => {
-      void run([{ op: "remove_screenshot", node_id: node.id, ...addressOf(slot) }]);
-    },
-    onFileShot: (format) => {
+    onRecordScreenshot: (slot, form, value) =>
+      run("record", [{ op: "record_screenshot", node_id: node.id, ...addressOf(slot), source: "manual", form, value }]),
+    onRemoveScreenshot: (slot) => run("remove", [{ op: "remove_screenshot", node_id: node.id, ...addressOf(slot) }]),
+    onFileShot: async (format) => {
       const ops = fileShotOps(node, format);
-      if (ops) void run(ops);
+      return ops !== null && run("file", ops);
     },
   };
 }

@@ -195,6 +195,29 @@ for (const name of ["NodeDetailPanel.tsx", "AcceptancePlatformsSection.tsx"]) {
   assert(!/(platformScreenshots|webFormatScreenshots)\w*\s*:/.test(text), `${name}: no metadata patch writes a screenshot`);
 }
 
+{
+  const text = fs.readFileSync(path.join(path.dirname(FILE), "AcceptancePlatformsSection.tsx"), "utf8");
+  assert(
+    /buildProductGraph\(allNodes, allEdges\)/.test(text) && /scopedProduct\(node, scope, graph\)/.test(text),
+    "an acceptance's product is read with the graph, so one that stores none answers to what it covers",
+  );
+  assert(/multiPlatform: scope\.isMultiPlatform/.test(text), "read-only notes name a format's platform only when the scope has several");
+}
+
+// A refused write must not look like one that worked: the draft clears, and focus
+// moves to the filled slot, only on the answer.
+assert(/if \(await onRecordScreenshot\(slot, "url", value\)\) setUrlDraft\(""\);/.test(source.text), "the URL draft clears only once the shot is recorded");
+assert(/const filed = await onFileShot\(format\);/.test(source.text), "after filing, focus follows the result");
+{
+  const file = all.find(controls[4].find);
+  assert(attr(file.opening, "aria-describedby") !== undefined && attr(file.opening, "title") !== undefined, "a filing button that is off says why in its title and in a described text");
+}
+
+// The wording of an unfiled shot lives beside `shotControlNames`.
+for (const name of ["PlatformVariants.tsx", "AcceptancePlatformsSection.tsx", "ShotPreviewDialog.tsx"]) {
+  assert(!/no format yet/i.test(fs.readFileSync(path.join(path.dirname(FILE), name), "utf8")), `${name} takes the unfiled wording from UNFILED_SHOT`);
+}
+
 if (failures > 0) {
   console.log(`\n${failures} failure(s)`);
   process.exit(1);

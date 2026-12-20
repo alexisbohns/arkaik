@@ -9,7 +9,7 @@ import { PLATFORM_ICONS, PLATFORM_LABELS } from "@/components/graph/nodes/node-s
 import type { PlatformStatusMap } from "@/lib/data/types";
 import type { StatusId } from "@/lib/config/statuses";
 import { platformAvailabilityShape } from "@/lib/utils/product-scope";
-import { formatShotDate, shotControlNames } from "@/lib/utils/screenshot-ops";
+import { formatShotDate, shotControlNames, UNFILED_SHOT } from "@/lib/utils/screenshot-ops";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StatusSelectItems } from "@/components/layout/StatusSelectItems";
 import { Button } from "@/components/ui/button";
@@ -71,13 +71,14 @@ export interface PlatformVariantsProps {
   /**
    * Record a shot: the drop zone sends `form: "data"`, the URL field `form: "url"`.
    * Omitted on a read-only surface, and then the drop zone and URL field do not
-   * render — a control that silently does nothing is worse than none.
+   * render — a control that silently does nothing is worse than none. Like the two
+   * below, it answers whether the write landed; saying why not is the caller's job.
    */
-  onRecordScreenshot?: (slot: ShotSlot, form: "url" | "data", value: string) => void;
+  onRecordScreenshot?: (slot: ShotSlot, form: "url" | "data", value: string) => Promise<boolean>;
   /** Omitted on a read-only surface, and then the Remove button does not render. */
-  onRemoveScreenshot?: (slot: ShotSlot) => void;
+  onRemoveScreenshot?: (slot: ShotSlot) => Promise<boolean>;
   /** File the unfiled shot under a format. Omitted on a read-only surface, and then the shot shows with no buttons. */
-  onFileShot?: (format: FormatId) => void;
+  onFileShot?: (format: FormatId) => Promise<boolean>;
   /** Provenance of the current shot per slot, for the caption. */
   screenshotMeta?: Partial<Record<ShotSlotKey, PlatformScreenshotMeta>>;
   /** Per slot: the journal says the node moved after this shot. */
@@ -89,14 +90,6 @@ export interface PlatformVariantsProps {
   busy?: boolean;
   onZoomShot?: (slot: ShotSlot) => void;
 }
-
-/** What an unfiled shot's image and buttons are called; it names no slot because it has none yet. */
-const UNFILED_NAMES: ReturnType<typeof shotControlNames> = {
-  ...shotControlNames({ platform: "web", format: null }, false),
-  image: "Screenshot with no format yet",
-  open: "Open the screenshot with no format yet larger",
-  remove: "Remove the screenshot with no format yet",
-};
 
 interface ShotAreaProps {
   slot: ShotSlot;
@@ -143,7 +136,7 @@ function ShotArea({
     if (!file.type.startsWith("image/")) return;
     if (file.size > MAX_FILE_SIZE) return;
     const dataUrl = await readFileAsDataUrl(file);
-    onRecordScreenshot?.(slot, "data", dataUrl);
+    void onRecordScreenshot?.(slot, "data", dataUrl);
   }
 
   function caption() {
@@ -190,7 +183,7 @@ function ShotArea({
           className="np-pv-remove"
           aria-label={names.remove}
           disabled={busy}
-          onClick={() => onRemoveScreenshot(slot)}
+          onClick={() => void onRemoveScreenshot(slot)}
         >
           <XIcon className="size-4" />
         </Button>
@@ -242,12 +235,12 @@ function ShotArea({
       </div>
       <form
         className="np-pv-url"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault();
           const value = urlDraft.trim();
           if (!HTTPS_URL.test(value)) return;
-          onRecordScreenshot(slot, "url", value);
-          setUrlDraft("");
+          // Kept after a refusal, so the address can be corrected rather than retyped.
+          if (await onRecordScreenshot(slot, "url", value)) setUrlDraft("");
         }}
       >
         <input
@@ -400,16 +393,39 @@ export function PlatformVariants({
     );
   }
 
+  /**
+   * File the unfiled shot and keep the keyboard where the picture went: the
+   * pressed button leaves with its area. A refusal goes back to that area, since
+   * the button lost focus while it was held. Focus the reader has moved elsewhere
+   * in the meantime is left alone.
+   */
+  async function file(format: FormatId) {
+    if (!onFileShot) return;
+    const filed = await onFileShot(format);
+    const unfiledGroup = document.getElementById(`${fieldId}-unfiled-group`);
+    const at = document.activeElement;
+    if (at && at !== document.body && !unfiledGroup?.contains(at)) return;
+    (filed ? document.getElementById(`${fieldId}-${format}-group`) : unfiledGroup)?.focus();
+  }
+
   /** The web shot nobody has given a format yet, and the buttons that do. */
   function unfiledShot(formatSlots: ShotSlot[]) {
+    const full = formatSlots.filter((slot) => shots[slotKeyOf(slot)]);
+    const fullReason = (slot: ShotSlot) => `${slotLabel(slot, false)} already has a screenshot`;
     return (
-      <div role="group" aria-labelledby={`${fieldId}-unfiled`} className="np-pv-slot">
+      <div
+        id={`${fieldId}-unfiled-group`}
+        tabIndex={-1}
+        role="group"
+        aria-labelledby={`${fieldId}-unfiled`}
+        className="np-pv-slot"
+      >
         <span id={`${fieldId}-unfiled`} className="np-pv-slot-name">
-          No format yet
+          {UNFILED_SHOT.label}
         </span>
         <ShotArea
           slot={{ platform: "web", format: null }}
-          names={UNFILED_NAMES}
+          names={UNFILED_SHOT.names}
           shot={unfiled}
           meta={screenshotMeta?.web}
           stale={stale?.web === true}
@@ -422,8 +438,7 @@ export function PlatformVariants({
             {formatSlots.map((slot) => {
               const { format } = slot;
               if (format === null) return null;
-              const label = slotLabel(slot, false);
-              const full = Boolean(shots[slotKeyOf(slot)]);
+              const isFull = full.includes(slot);
               return (
                 <Button
                   key={format}
@@ -432,16 +447,24 @@ export function PlatformVariants({
                   size="sm"
                   // Filing never replaces a picture. The button keeps its pointer so the title can say why it is off.
                   className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-                  disabled={busy || full}
-                  title={full ? `${label} already has a screenshot` : undefined}
-                  onClick={() => onFileShot(format)}
+                  disabled={busy || isFull}
+                  title={isFull ? fullReason(slot) : undefined}
+                  aria-describedby={isFull ? `${fieldId}-${format}-full` : undefined}
+                  onClick={() => void file(format)}
                 >
-                  This is {label.toLowerCase()}
+                  This is {slotLabel(slot, false).toLowerCase()}
                 </Button>
               );
             })}
           </div>
         )}
+        {/* In the open too: a disabled button takes no focus, so its title never reaches the keyboard. */}
+        {onFileShot &&
+          full.map((slot) => (
+            <p key={slot.format} id={`${fieldId}-${slot.format}-full`} className="np-pv-caption px-2">
+              {fullReason(slot)}
+            </p>
+          ))}
       </div>
     );
   }
@@ -455,7 +478,14 @@ export function PlatformVariants({
         {unfiled && unfiledShot(own)}
         <div className="np-pv-format-grid">
           {own.map((slot) => (
-            <div key={slot.format} role="group" aria-labelledby={`${fieldId}-${slot.format}`} className="np-pv-slot">
+            <div
+              key={slot.format}
+              id={`${fieldId}-${slot.format}-group`}
+              tabIndex={-1}
+              role="group"
+              aria-labelledby={`${fieldId}-${slot.format}`}
+              className="np-pv-slot"
+            >
               <span id={`${fieldId}-${slot.format}`} className="np-pv-slot-name">
                 {slotLabel(slot, false)}
               </span>

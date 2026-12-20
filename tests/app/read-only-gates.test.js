@@ -189,6 +189,28 @@ for (const [file, reason] of Object.entries(ALLOWLIST)) {
   }
 }
 
+// Filing is two ops that must land or fail together, so every surface hands the
+// whole list to ONE applyMutations call.
+{
+  const writers = [];
+  for (const file of files) {
+    const parsed = parse(file);
+    for (const el of elements(parsed, parsed)) {
+      const value = el.tag === "PageShell" ? attrText(parsed, el.opening, "onScreenshot") : undefined;
+      if (value === undefined) continue;
+      writers.push(rel(file));
+      assert(
+        /^\{async \(ops\) => \{\s*await applyMutations\(ops\);\s*\}\}$/.test(value),
+        `${rel(file)} sends a screenshot batch as one applyMutations(ops)`,
+        value,
+      );
+    }
+  }
+  assert(writers.length === 7, "all seven surfaces that write screenshots are covered", writers.join(", "));
+  const hook = fs.readFileSync(path.join(ROOT, "lib", "hooks", "useShotWrites.ts"), "utf8");
+  assert(/sendShotOps\(/.test(hook) && /toast\.error/.test(hook), "useShotWrites says a refused batch in a toast");
+}
+
 // Copy and guards a reader must not meet: advice to create something, and a
 // save path that would only end in a 403.
 {
