@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SPECIES_IDS, STATUS_IDS, PLATFORM_IDS, EDGE_TYPE_IDS, VALUE_IDS, VALUE_TIER_IDS } from "./ids";
+import { SPECIES_IDS, STATUS_IDS, PLATFORM_IDS, FORMAT_IDS, EDGE_TYPE_IDS, VALUE_IDS, VALUE_TIER_IDS } from "./ids";
 import { LEGACY_STATUS_IDS } from "./legacy-status";
 import { DECISION_STATUS_IDS } from "./decision";
 import {
@@ -11,9 +11,9 @@ import {
   STAKE_SPECIES_IDS,
 } from "./stake";
 
-export { SPECIES_IDS, STATUS_IDS, PLATFORM_IDS, EDGE_TYPE_IDS, VALUE_IDS, VALUE_TIER_IDS, VALUE_TIERS } from "./ids";
+export { SPECIES_IDS, STATUS_IDS, PLATFORM_IDS, FORMAT_IDS, isFormatId, EDGE_TYPE_IDS, VALUE_IDS, VALUE_TIER_IDS, VALUE_TIERS } from "./ids";
 export { VALID_EDGE_SEMANTICS, isValidEdgeSemantic, edgeTypesForSpeciesPair } from "./ids";
-export type { SpeciesId, StatusId, PlatformId, EdgeTypeId, ValueId, ValueTierId } from "./ids";
+export type { SpeciesId, StatusId, PlatformId, FormatId, EdgeTypeId, ValueId, ValueTierId } from "./ids";
 
 export const SpeciesSchema = z.enum(SPECIES_IDS).meta({
   id: "Species",
@@ -43,6 +43,11 @@ export const AnyStatusSchema = z.enum([...STATUS_IDS, ...LEGACY_STATUS_IDS]).met
 export const PlatformSchema = z.enum(PLATFORM_IDS).meta({
   id: "Platform",
   description: "Target platform.",
+});
+
+export const FormatSchema = z.enum(FORMAT_IDS).meta({
+  id: "Format",
+  description: "Screen format of the web platform. Screenshots only: a format never has a status.",
 });
 
 export const EdgeTypeSchema = z.enum(EDGE_TYPE_IDS).meta({

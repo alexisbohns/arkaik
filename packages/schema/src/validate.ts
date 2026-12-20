@@ -25,7 +25,7 @@ import type { NodeMetadata } from "./bundle";
 import type { PlaylistEntry } from "./playlist";
 import { crossCheckJournal } from "./journal";
 import { isBuiltInMapId, MAP_FLOW_PLATFORMS_MODES, MAP_MINIMAP_COLOR_MODES, MAP_VIEW_PLATFORMS_MODES } from "./maps";
-import { PRODUCT_MEMBERSHIP_SPECIES, resolveProducts } from "./products";
+import { PRODUCT_MEMBERSHIP_SPECIES, productWebFormats, resolveProducts } from "./products";
 import { CROSS_SURFACE_ID } from "./quality";
 import { validateWeighingSection } from "./weighing-validate";
 
@@ -281,16 +281,18 @@ export function validateBundle(input: unknown): ValidationResult {
         }
       }
     }
-    const platformScreenshots = md.platformScreenshots as Record<string, unknown> | undefined;
-    if (platformScreenshots) {
-      for (const [p, value] of Object.entries(platformScreenshots)) {
+    // Format shots (`web` only) are judged by the same size guidance as platform shots.
+    for (const field of ["platformScreenshots", "webFormatScreenshots"] as const) {
+      const shots = md[field] as Record<string, unknown> | undefined;
+      if (!shots) continue;
+      for (const [slot, value] of Object.entries(shots)) {
         if (typeof value === "string" && value.startsWith("data:")) {
           const bytes = estimateDataUriBytes(value);
           if (bytes > MAX_SCREENSHOT_DATA_URI_BYTES) {
             warn(
-              `${base}.metadata.platformScreenshots`,
+              `${base}.metadata.${field}`,
               "screenshot-data-uri-size",
-              `Node ${nodeId}: platformScreenshots.${p} is a ${(bytes / (1024 * 1024)).toFixed(1)}MB data URI, above the ${MAX_SCREENSHOT_DATA_URI_BYTES / (1024 * 1024)}MB guidance (docs/spec/bundle-format.md § Asset Values) — consider a relative path or hosted URL instead`,
+              `Node ${nodeId}: ${field}.${slot} is a ${(bytes / (1024 * 1024)).toFixed(1)}MB data URI, above the ${MAX_SCREENSHOT_DATA_URI_BYTES / (1024 * 1024)}MB guidance (docs/spec/bundle-format.md § Asset Values) — consider a relative path or hosted URL instead`,
             );
           }
         }
@@ -536,6 +538,20 @@ export function validateBundle(input: unknown): ValidationResult {
         if (productId.trim() !== "") declaredProductIds.add(productId);
       }
 
+      // `productWebFormats` would silently read this as [], so say so: the
+      // author declared formats a platform-less product cannot show.
+      if (
+        Array.isArray(product.web_formats) &&
+        product.web_formats.length > 0 &&
+        !(Array.isArray(product.platforms) && (product.platforms as unknown[]).includes("web"))
+      ) {
+        warn(
+          `${path}.web_formats`,
+          "product-web-formats-without-web",
+          `Product "${productId}" declares web_formats but its platforms do not include "web" — they are ignored`,
+        );
+      }
+
       if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(productId)) {
         warn(`${path}.id`, "product-invalid-id", `Product id "${productId}" is not kebab-case`);
       }
@@ -561,8 +577,10 @@ export function validateBundle(input: unknown): ValidationResult {
   }
 
   const menuByProduct = new Map<string, Set<string>>();
+  const formatMenuByProduct = new Map<string, Set<string>>();
   if (hasProducts) {
     for (const definition of resolveProducts({ metadata: projectMetadata })) {
+      formatMenuByProduct.set(definition.id, new Set<string>(productWebFormats(definition)));
       menuByProduct.set(
         definition.id,
         new Set<string>(Array.isArray(definition.platforms) ? (definition.platforms as string[]) : []),
@@ -652,6 +670,22 @@ export function validateBundle(input: unknown): ValidationResult {
             `${base}.platforms`,
             "product-platform-not-in-menu",
             `Node ${nodeId}: platform "${platform}" is not in product "${membership}"'s menu`,
+          );
+        }
+      }
+    }
+
+    // A format shot outside the product's format menu is hidden, not lost —
+    // the same degrade-don't-fail stance as the platform menu above.
+    const formatMenu = formatMenuByProduct.get(membership);
+    const formatShots = metadata.webFormatScreenshots;
+    if (formatMenu && typeof formatShots === "object" && formatShots !== null && !Array.isArray(formatShots)) {
+      for (const [format, value] of Object.entries(formatShots)) {
+        if (typeof value === "string" && !formatMenu.has(format)) {
+          warn(
+            `${base}.metadata.webFormatScreenshots`,
+            "screenshot-format-not-in-menu",
+            `Node ${nodeId}: holds a "${format}" screenshot, which is not in product "${membership}"'s web formats`,
           );
         }
       }

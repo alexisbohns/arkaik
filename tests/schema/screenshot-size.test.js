@@ -18,7 +18,7 @@ const ROOT = path.join(__dirname, "..", "..");
 const STANDALONE = path.join(ROOT, "docs", "arkaik-skill", "scripts", "validate-bundle.js");
 const RULE = "screenshot-data-uri-size";
 
-function makeBundle(screenshotDataUri) {
+function makeBundle(screenshotDataUri, field = "platformScreenshots", key = "web") {
   return {
     project: {
       id: "test-project",
@@ -34,7 +34,7 @@ function makeBundle(screenshotDataUri) {
         title: "Home",
         status: "idea",
         platforms: ["web"],
-        metadata: { platformScreenshots: { web: screenshotDataUri } },
+        metadata: { [field]: { [key]: screenshotDataUri } },
       },
     ],
     edges: [],
@@ -72,6 +72,20 @@ function main() {
   assert(
     oversized.warnings.filter((w) => w.rule === RULE).length === 1,
     "oversized data-URI screenshot: exactly one size warning",
+  );
+
+  // A format shot is judged by the same guidance, at its own path.
+  const formatBundle = makeBundle(dataUriOfSize(2.2 * 1024 * 1024), "webFormatScreenshots", "desktop");
+  const formatOversized = validateBundle(formatBundle);
+  assert(formatOversized.valid, "oversized data-URI format screenshot: still valid");
+  const formatWarnings = formatOversized.warnings.filter((w) => w.rule === RULE);
+  assert(
+    formatWarnings.length === 1 && formatWarnings[0].path === "nodes[0].metadata.webFormatScreenshots",
+    "oversized data-URI format screenshot: one size warning at metadata.webFormatScreenshots",
+  );
+  assert(
+    !validateBundle(makeBundle(dataUriOfSize(1024), "webFormatScreenshots", "desktop")).warnings.some((w) => w.rule === RULE),
+    "small data-URI format screenshot: no size warning",
   );
 
   // Non-data-URI values (relative path, hosted URL) never warn.

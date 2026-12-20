@@ -15,7 +15,7 @@
  */
 
 import type { Edge, Node, Project } from "./bundle";
-import { PLATFORM_IDS, type PlatformId, type SpeciesId } from "./ids";
+import { FORMAT_IDS, PLATFORM_IDS, type FormatId, type PlatformId, type SpeciesId } from "./ids";
 
 /**
  * A product: one app in the family. `platforms` is a *menu*, not a claim — a
@@ -29,6 +29,12 @@ export interface ProductDefinition extends Record<string, unknown> {
   title: string;
   description?: string;
   platforms: PlatformId[];
+  /**
+   * The screen formats `web` screenshots can take, a menu like `platforms`.
+   * Meaningful only when `platforms` has `web`; absent or empty means a single
+   * `web` screenshot slot, exactly as before formats existed.
+   */
+  web_formats?: FormatId[];
   /** This product's journey anchor; generalizes `project.root_node_id`. */
   root_node_id?: string;
 }
@@ -126,6 +132,19 @@ export function effectiveNodePlatforms(
 
   const menu = new Set<string>(product.platforms as string[]);
   return PLATFORM_IDS.filter((platform) => own.includes(platform) && menu.has(platform));
+}
+
+/**
+ * The product's `web` screen formats: known ids only, deduplicated, in
+ * `FORMAT_IDS` order. `[]` when the product is missing, its platforms lack
+ * `web`, or `web_formats` is malformed, so a stale definition degrades to the
+ * single-slot behavior rather than throwing.
+ */
+export function productWebFormats(product: ProductDefinition | null | undefined): FormatId[] {
+  if (!product || !Array.isArray(product.platforms) || !(product.platforms as unknown[]).includes("web")) return [];
+  if (!Array.isArray(product.web_formats)) return [];
+  const declared = new Set<unknown>(product.web_formats);
+  return FORMAT_IDS.filter((format) => declared.has(format));
 }
 
 /** Species whose membership is derived from consumers rather than stored. */

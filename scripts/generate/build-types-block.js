@@ -11,12 +11,13 @@ function enumTypeAlias(name, ids) {
  * source files, since those are already hand-authored as plain TS types).
  */
 function buildTypesBlock(schemaPackage) {
-  const { SPECIES_IDS, STATUS_IDS, PLATFORM_IDS, EDGE_TYPE_IDS } = schemaPackage;
+  const { SPECIES_IDS, STATUS_IDS, PLATFORM_IDS, FORMAT_IDS, EDGE_TYPE_IDS } = schemaPackage;
 
   const enumAliases = [
     enumTypeAlias("SpeciesId", SPECIES_IDS),
     enumTypeAlias("StatusId", STATUS_IDS),
     enumTypeAlias("PlatformId", PLATFORM_IDS),
+    enumTypeAlias("FormatId", FORMAT_IDS),
     enumTypeAlias("EdgeTypeId", EDGE_TYPE_IDS),
   ];
 
@@ -35,6 +36,8 @@ function buildTypesBlock(schemaPackage) {
     platformScreenshotsMap,
     node,
     edge,
+    webFormatScreenshotsMap,
+    webFormatScreenshotMetaMap,
     project,
     projectMetadata,
     projectBundle,
@@ -47,6 +50,8 @@ function buildTypesBlock(schemaPackage) {
     "PlatformScreenshotsMap",
     "PlatformScreenshotMeta",
     "PlatformScreenshotMetaMap",
+    "WebFormatScreenshotsMap",
+    "WebFormatScreenshotMetaMap",
     "Node",
     "Edge",
     "Project",
@@ -107,6 +112,9 @@ function buildTypesBlock(schemaPackage) {
     node,
     "",
     edge,
+    "",
+    webFormatScreenshotsMap,
+    webFormatScreenshotMetaMap,
     "",
     ...mapDecls.flatMap((decl) => [decl, ""]),
     projectMetadata,

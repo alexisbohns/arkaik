@@ -22,6 +22,18 @@ export type StatusId = (typeof STATUS_IDS)[number];
 export const PLATFORM_IDS = ["web", "ios", "android"] as const;
 export type PlatformId = (typeof PLATFORM_IDS)[number];
 
+/**
+ * The screen formats of the `web` platform, always displayed in this order. A
+ * format is a second axis of *screenshots* only: it never carries a status, and
+ * only `web` has them (`ProductDefinition.web_formats` is the menu).
+ */
+export const FORMAT_IDS = ["mobile", "desktop"] as const;
+export type FormatId = (typeof FORMAT_IDS)[number];
+
+export function isFormatId(value: unknown): value is FormatId {
+  return typeof value === "string" && (FORMAT_IDS as readonly string[]).includes(value);
+}
+
 export const EDGE_TYPE_IDS = ["composes", "calls", "displays", "queries", "covers", "supersedes", "generates", "impacts", "concerns", "addresses"] as const;
 export type EdgeTypeId = (typeof EDGE_TYPE_IDS)[number];
 
