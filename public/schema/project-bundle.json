@@ -268,6 +268,13 @@
           },
           "description": "The platforms this product can ship on; empty means availability is not tracked."
         },
+        "web_formats": {
+          "description": "The screen formats web screenshots can take (mobile, desktop); meaningful only when platforms has web.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Format"
+          }
+        },
         "root_node_id": {
           "description": "This product's journey anchor.",
           "type": "string"
@@ -289,6 +296,14 @@
         "android"
       ],
       "description": "Target platform."
+    },
+    "Format": {
+      "type": "string",
+      "enum": [
+        "mobile",
+        "desktop"
+      ],
+      "description": "Screen format of the web platform. Screenshots only: a format never has a status."
     },
     "Node": {
       "type": "object",
@@ -389,6 +404,12 @@
         },
         "platformScreenshotMeta": {
           "$ref": "#/$defs/PlatformScreenshotMetaMap"
+        },
+        "webFormatScreenshots": {
+          "$ref": "#/$defs/WebFormatScreenshotsMap"
+        },
+        "webFormatScreenshotMeta": {
+          "$ref": "#/$defs/WebFormatScreenshotMetaMap"
         },
         "refs": {
           "description": "Typed external references on the node.",
@@ -738,6 +759,26 @@
       },
       "additionalProperties": false,
       "description": "Provenance of the current per-platform screenshot and the CI order watermark."
+    },
+    "WebFormatScreenshotsMap": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/Format"
+      },
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Per-format web screenshot: a relative path, an absolute URL, or a data URI (see docs/spec/bundle-format.md § Asset Values)."
+    },
+    "WebFormatScreenshotMetaMap": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/Format"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/PlatformScreenshotMeta"
+      },
+      "description": "Per-format web screenshot provenance (see PlatformScreenshotMeta)."
     },
     "Ref": {
       "type": "object",

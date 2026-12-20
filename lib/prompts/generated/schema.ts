@@ -24,6 +24,7 @@ export const SCHEMA_BLOCK = `## TypeScript Types (ProjectBundle Schema)
 type SpeciesId = "flow" | "view" | "data-model" | "api-endpoint" | "acceptance" | "decision" | "stake" | "option";
 type StatusId = "idea" | "discovery" | "backlog" | "development" | "releasing" | "live" | "archived";
 type PlatformId = "web" | "ios" | "android";
+type FormatId = "mobile" | "desktop";
 type EdgeTypeId = "composes" | "calls" | "displays" | "queries" | "covers" | "supersedes" | "generates" | "impacts" | "concerns" | "addresses";
 
 type PlaylistEntry =
@@ -44,6 +45,19 @@ interface FlowPlaylist {
 type PlatformNotesMap = Partial<Record<PlatformId, string>>;
 type PlatformStatusMap = Partial<Record<PlatformId, StatusId>>;
 type PlatformScreenshotsMap = Partial<Record<PlatformId, string>>;
+
+interface PlatformScreenshotMeta {
+  ts?: string;
+  source?: ScreenshotSource;
+  form?: ScreenshotForm;
+  commit?: string;
+  order?: number;
+  ci_order?: number;
+}
+
+type PlatformScreenshotMetaMap = Partial<Record<PlatformId, PlatformScreenshotMeta>>;
+type WebFormatScreenshotsMap = Partial<Record<FormatId, string>>;
+type WebFormatScreenshotMetaMap = Partial<Record<FormatId, PlatformScreenshotMeta>>;
 
 type RefType =
   | "figma"
@@ -83,6 +97,10 @@ interface NodeMetadata extends Record<string, unknown> {
   platformScreenshots?: PlatformScreenshotsMap;
   /** Provenance of each current screenshot plus the CI order watermark; written by the screenshot ops only. */
   platformScreenshotMeta?: PlatformScreenshotMetaMap;
+  /** The \`web\` platform's screenshots per format, beside (never inside) \`platformScreenshots\`. */
+  webFormatScreenshots?: WebFormatScreenshotsMap;
+  /** Provenance of each current format screenshot, with its CI order watermark. */
+  webFormatScreenshotMeta?: WebFormatScreenshotMetaMap;
   refs?: Ref[];
   /** Acceptance nodes: one Given/When/Then scenario — the How (spec §3.1). */
   gherkin?: string;
@@ -122,16 +140,25 @@ interface NodeMetadata extends Record<string, unknown> {
   closed_options?: { option_id: string; reason: string }[];
 }
 
-interface PlatformScreenshotMeta {
-  ts?: string;
-  source?: ScreenshotSource;
-  form?: ScreenshotForm;
-  commit?: string;
-  order?: number;
-  ci_order?: number;
+interface Node {
+  id: string;
+  project_id: string;
+  species: SpeciesId;
+  title: string;
+  description?: string;
+  status: StatusId;
+  platforms: PlatformId[];
+  metadata?: NodeMetadata;
 }
 
-type PlatformScreenshotMetaMap = Partial<Record<PlatformId, PlatformScreenshotMeta>>;
+interface Edge {
+  id: string;
+  project_id: string;
+  source_id: string;
+  target_id: string;
+  edge_type: EdgeTypeId;
+  metadata?: Record<string, unknown>;
+}
 
 type MapKind = "journey" | "system" | "screens";
 
@@ -182,24 +209,36 @@ interface MapDefinition extends Record<string, unknown> {
   display?: MapDisplayOptions;
 }
 
-interface Edge {
-  id: string;
-  project_id: string;
-  source_id: string;
-  target_id: string;
-  edge_type: EdgeTypeId;
-  metadata?: Record<string, unknown>;
+interface ProjectMetadata extends Record<string, unknown> {
+  /**
+   * @deprecated Superseded by the per-map \`map_display\` below. Still parsed,
+   * validated, and round-tripped; no renderer reads it.
+   */
+  view_card_variant?: "compact" | "large";
+  maps?: MapDefinition[];
+  /** Per-map display overrides keyed by map id — built-ins included. */
+  map_display?: Record<string, MapDisplayOptions>;
+  products?: ProductDefinition[];
+  /** Federation (pollen) settings for hosted serving; \`plant\` is the ariko plant slug this project anchors to. */
+  pollen?: { plant?: string } & Record<string, unknown>;
 }
 
-interface Node {
+interface Project {
   id: string;
-  project_id: string;
-  species: SpeciesId;
   title: string;
   description?: string;
-  status: StatusId;
-  platforms: PlatformId[];
-  metadata?: NodeMetadata;
+  /** v2: current version label, free-form (semver recommended, not required), e.g. "1.4.0" or "2026-07". Version history lives in the journal. */
+  version?: string;
+  /** Optional node id used as the primary canvas anchor/root. */
+  root_node_id?: string;
+  /** Optional project-level UI settings and preferences. */
+  metadata?: ProjectMetadata;
+  /** ISO 8601 timestamp, e.g. "2024-01-01T00:00:00.000Z" */
+  created_at: string;
+  /** ISO 8601 timestamp, e.g. "2024-01-01T00:00:00.000Z" */
+  updated_at: string;
+  /** ISO 8601 timestamp when archived; null/undefined means active. */
+  archived_at?: string | null;
 }
 
 interface JournalEvent extends Record<string, unknown> {
@@ -325,6 +364,8 @@ interface ScreenshotRecordedEvent extends JournalEvent {
   type: "screenshot.recorded";
   node_id: string;
   platform: PlatformId;
+  /** The \`web\` screen format the shot is of; absent is the plain platform slot. */
+  format?: FormatId;
   source: ScreenshotSource;
   form: ScreenshotForm;
   url?: string;
@@ -337,6 +378,8 @@ interface ScreenshotRemovedEvent extends JournalEvent {
   type: "screenshot.removed";
   node_id: string;
   platform: PlatformId;
+  /** The \`web\` screen format cleared; absent is the plain platform slot. */
+  format?: FormatId;
 }
 
 type KnownJournalEvent =
@@ -363,21 +406,17 @@ type KnownJournalEvent =
   | QualityFindingAcceptedEvent
   | QualitySignalTrippedEvent;
 
-interface Project {
-  id: string;
-  title: string;
-  description?: string;
-  /** v2: current version label, free-form (semver recommended, not required), e.g. "1.4.0" or "2026-07". Version history lives in the journal. */
-  version?: string;
-  /** Optional node id used as the primary canvas anchor/root. */
-  root_node_id?: string;
-  /** Optional project-level UI settings and preferences. */
-  metadata?: ProjectMetadata;
-  /** ISO 8601 timestamp, e.g. "2024-01-01T00:00:00.000Z" */
-  created_at: string;
-  /** ISO 8601 timestamp, e.g. "2024-01-01T00:00:00.000Z" */
-  updated_at: string;
-  /** ISO 8601 timestamp when archived; null/undefined means active. */
-  archived_at?: string | null;
+interface ProjectBundle {
+  /** Bundle Format contract version (docs/spec/bundle-format.md § Schema Versioning). Absent MUST be treated as 1. */
+  schema_version?: number;
+  project: Project;
+  nodes: Node[];
+  edges: Edge[];
+  /** Optional embedded journal — the interchange projection (Level 2). Canonical storage is the JSONL sidecar; see docs/spec/journal.md. */
+  journal?: JournalEvent[];
+  /** Optional Kritik quality state — profile, assessments, findings (docs/rfcs/kritik.md § 4.1). Additive; the matrix is derived, never stored. */
+  quality?: QualitySection;
+  /** Optional weighing state — the project's own criteria sets (a positioning), matrices and assessments (docs/rfcs/weighing.md). Additive; served, cost and kept share are derived, never stored. */
+  weighing?: WeighingSection;
 }
 \`\`\``;
