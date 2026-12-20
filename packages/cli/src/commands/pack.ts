@@ -37,13 +37,16 @@
  *     for the reason `--no-quality` does. The root is the same one quality
  *     uses — which repo owns a bundle file is one question;
  *  4. `--inline-assets` (OFF by default, local-only in v1): every
- *     `metadata.platformScreenshots` value that is a *relative path* (no URI
+ *     `metadata.platformScreenshots` value and every
+ *     `metadata.webFormatScreenshots` value (the per-format `web` shots, a
+ *     separate map) that is a *relative path* (no URI
  *     scheme, no leading `/` — docs/spec/bundle-format.md § Asset Values) is
  *     read from disk (resolved against the bundle's directory) and rewritten
  *     to a `data:` URI, base64-encoded, with a best-effort mime type from the
  *     extension. Absolute `https://` URLs and existing `data:` URIs are left
- *     untouched. Uploading to a hosted bucket is OUT OF SCOPE for v1 — only
- *     local relative-path assets can be inlined;
+ *     untouched. A format shot is labelled `<node>/web:<format>` in the
+ *     reports, a plain one `<node>/<platform>`. Uploading to a hosted bucket is
+ *     OUT OF SCOPE for v1 — only local relative-path assets can be inlined;
  *  5. the (possibly mutated) bundle object — never reconstructed as
  *     `{project,nodes,edges}` — is written out via `serializeBundle`, so it
  *     lands in canonical form (top-level key order incl. `journal`) and every
@@ -96,8 +99,10 @@ Options:
                      the same reason --no-quality deletes: a source bundle that
                      already carried one must not be packed with it either.
                      Default: docs/weighing/ IS folded in.
-  --inline-assets   Convert relative-path metadata.platformScreenshots values
-                     into data: URIs by reading the file from disk (resolved
+  --inline-assets   Convert relative-path metadata.platformScreenshots and
+                     metadata.webFormatScreenshots values (the per-format web
+                     shots, reported as <node>/web:<format>) into data: URIs
+                     by reading the file from disk (resolved
                      against the bundle's directory). Absolute https:// URLs
                      and existing data: URIs are left as-is. v1 scope: local
                      files only — uploading a remote/hosted copy is not
@@ -146,6 +151,7 @@ function isRelativeAssetPath(value: string): boolean {
 
 export interface InlinedAsset {
   nodeId: string;
+  /** The slot the shot was in: a platform id, or `web:<format>` for a format shot. */
   platform: string;
   path: string;
 }
@@ -206,6 +212,36 @@ function fatalResult(bundlePath: string, message: string): RunPackResult {
     assetWarnings: [],
     output: "",
   };
+}
+
+/**
+ * Inline the relative-path values of one screenshot map (a platform map or the
+ * web format map) in place. `slotLabel` turns a map key into the label the
+ * reports use. A missing or non-object map is skipped.
+ */
+function inlineScreenshotMap(
+  screenshots: unknown,
+  nodeId: string,
+  slotLabel: (key: string) => string,
+  bundleDir: string,
+  inlinedAssets: InlinedAsset[],
+  assetWarnings: string[],
+): void {
+  if (screenshots === null || typeof screenshots !== "object" || Array.isArray(screenshots)) return;
+  const map = screenshots as Record<string, unknown>;
+  for (const [key, value] of Object.entries(map)) {
+    if (typeof value !== "string" || !isRelativeAssetPath(value)) continue;
+    const label = slotLabel(key);
+    const assetPath = resolve(bundleDir, value);
+    if (!existsSync(assetPath)) {
+      assetWarnings.push(`${nodeId}/${label}: asset not found at ${assetPath} — left as-is`);
+      continue;
+    }
+    const bytes = readFileSync(assetPath);
+    const mime = mimeForExtension(extname(assetPath));
+    map[key] = `data:${mime};base64,${bytes.toString("base64")}`;
+    inlinedAssets.push({ nodeId, platform: label, path: value });
+  }
 }
 
 /**
@@ -281,22 +317,9 @@ export function runPack(options: RunPackOptions = {}): RunPackResult {
       const nodeId = typeof node.id === "string" ? node.id : "?";
       const metadata = node.metadata;
       if (metadata === null || typeof metadata !== "object") continue;
-      const screenshots = (metadata as Record<string, unknown>).platformScreenshots;
-      if (screenshots === null || typeof screenshots !== "object" || Array.isArray(screenshots)) continue;
-      const map = screenshots as Record<string, unknown>;
-
-      for (const [platform, value] of Object.entries(map)) {
-        if (typeof value !== "string" || !isRelativeAssetPath(value)) continue;
-        const assetPath = resolve(bundleDir, value);
-        if (!existsSync(assetPath)) {
-          assetWarnings.push(`${nodeId}/${platform}: asset not found at ${assetPath} — left as-is`);
-          continue;
-        }
-        const bytes = readFileSync(assetPath);
-        const mime = mimeForExtension(extname(assetPath));
-        map[platform] = `data:${mime};base64,${bytes.toString("base64")}`;
-        inlinedAssets.push({ nodeId, platform, path: value });
-      }
+      const md = metadata as Record<string, unknown>;
+      inlineScreenshotMap(md.platformScreenshots, nodeId, (key) => key, bundleDir, inlinedAssets, assetWarnings);
+      inlineScreenshotMap(md.webFormatScreenshots, nodeId, (key) => `web:${key}`, bundleDir, inlinedAssets, assetWarnings);
     }
   }
 

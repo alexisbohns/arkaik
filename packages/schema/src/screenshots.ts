@@ -26,8 +26,10 @@
  */
 
 import type { Node } from "./bundle";
-import { PLATFORM_IDS, isFormatId, type FormatId, type PlatformId } from "./ids";
+import { FORMAT_IDS, PLATFORM_IDS, isFormatId, type FormatId, type PlatformId } from "./ids";
 import type { JournalEvent, ScreenshotForm, ScreenshotSource } from "./journal";
+// products.ts imports only ./ids (values) and ./bundle (types), so this adds no cycle.
+import { effectiveNodePlatforms, productWebFormats, type ProductDefinition } from "./products";
 // The only value import. Never call it at module load: journal.ts will import this module back (cycle), and the CommonJS test loader only tolerates that for calls made inside functions.
 import { orderEvents } from "./journal";
 
@@ -132,7 +134,7 @@ export function formatRefusal(platform: PlatformId, format: unknown): { code: "f
  * bundle cannot make it throw. A `format` reads the `web` format maps, so call
  * it only with a format `formatRefusal` accepted.
  */
-export function readSlot(node: Node, platform: PlatformId, format?: FormatId): { value: string | undefined; ciOrder: number | undefined } {
+export function readSlot(node: Pick<Node, "metadata">, platform: PlatformId, format?: FormatId): { value: string | undefined; ciOrder: number | undefined } {
   const md: Record<string, unknown> = isRecord(node.metadata) ? node.metadata : {};
   const rawShots = format === undefined ? md.platformScreenshots : md.webFormatScreenshots;
   const rawMetas = format === undefined ? md.platformScreenshotMeta : md.webFormatScreenshotMeta;
@@ -145,6 +147,65 @@ export function readSlot(node: Node, platform: PlatformId, format?: FormatId): {
   const rawOrder = meta.ci_order;
   const ciOrder = typeof rawOrder === "number" ? rawOrder : undefined;
   return { value, ciOrder };
+}
+
+// ---------------------------------------------------------------------------
+// Which shots a view is expected to have, and which one stands for it
+// ---------------------------------------------------------------------------
+
+/**
+ * `platforms` as slots: `web` becomes one slot per entry of `formats`, in
+ * place, or stays the plain slot when `formats` is empty. Every other platform
+ * is a plain slot. Order follows `platforms`, then `formats`.
+ */
+export function platformSlots(platforms: readonly PlatformId[], formats: readonly FormatId[]): ShotSlot[] {
+  return platforms.flatMap((platform): ShotSlot[] =>
+    platform === "web" && formats.length > 0
+      ? formats.map((format) => ({ platform, format }))
+      : [{ platform, format: null }],
+  );
+}
+
+/**
+ * The slots a node is expected to have a shot in under `product`: its
+ * effective platforms, with `web` expanded into the product's formats. With no
+ * product (or one that declares no formats) `web` is the single plain slot.
+ */
+export function shotSlotsOf(node: Pick<Node, "platforms">, product: ProductDefinition | null | undefined): ShotSlot[] {
+  return platformSlots(effectiveNodePlatforms(node, product), productWebFormats(product));
+}
+
+/**
+ * The shot stored in `slot`, or undefined for none: an empty string is no shot,
+ * and a malformed map, a non-string value or an unknown key reads as none
+ * rather than throwing (the metadata is hand-edited).
+ */
+export function shotAt(node: Pick<Node, "metadata">, slot: ShotSlot): string | undefined {
+  const { value } = readSlot(node, slot.platform, slot.format ?? undefined);
+  return value === undefined || value === "" ? undefined : value;
+}
+
+/** Every slot that holds a shot: plain platforms first (`PLATFORM_IDS` order), then formats (`FORMAT_IDS` order). Unknown keys are not slots. */
+export function filledSlots(node: Pick<Node, "metadata">): ShotSlot[] {
+  const slots: ShotSlot[] = [
+    ...PLATFORM_IDS.map((platform): ShotSlot => ({ platform, format: null })),
+    ...FORMAT_IDS.map((format): ShotSlot => ({ platform: "web", format })),
+  ];
+  return slots.filter((slot) => shotAt(node, slot) !== undefined);
+}
+
+/**
+ * The shot that stands for a view on a card: the first expected slot that has
+ * one (`shotSlotsOf` order, so `web` mobile before desktop), else the first
+ * remaining stored shot (`filledSlots` order) — an unfiled web shot, or one on
+ * a platform the product no longer lists. Undefined when the view has none.
+ */
+export function coverShotOf(node: Pick<Node, "platforms" | "metadata">, product: ProductDefinition | null | undefined): string | undefined {
+  for (const slot of [...shotSlotsOf(node, product), ...filledSlots(node)]) {
+    const shot = shotAt(node, slot);
+    if (shot !== undefined) return shot;
+  }
+  return undefined;
 }
 
 /**

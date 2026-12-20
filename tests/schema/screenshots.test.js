@@ -386,5 +386,65 @@ check("a data-form event with a filled slot: no diagnostic", untracked(crossChec
   check("an event with an unknown format makes the cross-check no noise", silent.length === 0, JSON.stringify(silent));
 }
 
+{
+  // The resolver: which shots a view is expected to have, read one, choose a cover.
+  const { platformSlots, shotSlotsOf, shotAt, filledSlots, coverShotOf, slotKeyOf } = schema;
+  const keys = (slots) => slots.map(slotKeyOf).join();
+  const both = { id: "web-app", title: "Web app", platforms: ["web", "ios"], web_formats: ["mobile", "desktop"] };
+  const noFormats = { id: "web-app", title: "Web app", platforms: ["web", "ios"] };
+
+  check("platformSlots expands web in place, one slot per format", keys(platformSlots(["web", "ios"], ["mobile", "desktop"])) === "web:mobile,web:desktop,ios");
+  check("platformSlots keeps the plain web slot when there are no formats", keys(platformSlots(["web", "ios"], [])) === "web,ios");
+  check("platformSlots leaves other platforms plain whatever the formats", keys(platformSlots(["ios", "android"], ["mobile"])) === "ios,android");
+
+  const node = (platforms, metadata = {}) => ({ platforms, metadata });
+  check("shotSlotsOf with both formats: web:mobile, web:desktop, ios", keys(shotSlotsOf(node(["web", "ios"]), both)) === "web:mobile,web:desktop,ios");
+  check("shotSlotsOf with no product: web, ios", keys(shotSlotsOf(node(["web", "ios"]), null)) === "web,ios" && keys(shotSlotsOf(node(["web", "ios"]), undefined)) === "web,ios");
+  check("shotSlotsOf with a product that declares no formats: web, ios", keys(shotSlotsOf(node(["web", "ios"]), noFormats)) === "web,ios");
+  check("shotSlotsOf drops a platform outside the product's menu", keys(shotSlotsOf(node(["web", "android"]), both)) === "web:mobile,web:desktop");
+  check("shotSlotsOf follows the platform order, web expanded where web sits", keys(shotSlotsOf(node(["web", "ios", "android"]), { ...both, platforms: ["web", "ios", "android"] })) === "web:mobile,web:desktop,ios,android");
+  check("shotSlotsOf formats come out in FORMAT_IDS order whatever the product wrote", keys(shotSlotsOf(node(["web"]), { ...both, web_formats: ["desktop", "mobile"] })) === "web:mobile,web:desktop");
+
+  const web = { platform: "web", format: null };
+  const webMobile = { platform: "web", format: "mobile" };
+  const webDesktop = { platform: "web", format: "desktop" };
+  const ios = { platform: "ios", format: null };
+  const full = node(["web", "ios"], {
+    platformScreenshots: { web: "plain.png", ios: "ios.png", android: "" },
+    webFormatScreenshots: { mobile: "m.png", desktop: "" },
+  });
+  check("shotAt reads a plain slot", shotAt(full, ios) === "ios.png" && shotAt(full, web) === "plain.png");
+  check("shotAt reads a format slot, apart from the plain one", shotAt(full, webMobile) === "m.png");
+  check("an empty string is no shot", shotAt(full, webDesktop) === undefined && shotAt(full, { platform: "android", format: null }) === undefined);
+  check("shotAt on a node with no metadata is undefined", shotAt(node(["web"], undefined), web) === undefined && shotAt({ platforms: ["web"] }, web) === undefined);
+  for (const [label, metadata] of [
+    ["null maps", { platformScreenshots: null, webFormatScreenshots: null }],
+    ["array maps", { platformScreenshots: ["x"], webFormatScreenshots: ["x"] }],
+    ["string maps", { platformScreenshots: "web", webFormatScreenshots: "mobile" }],
+    ["non-string values", { platformScreenshots: { web: 3, ios: {}, android: true }, webFormatScreenshots: { mobile: 1, desktop: ["a"] } }],
+    ["unknown keys only", { platformScreenshots: { tv: "tv.png", __proto__: "x" }, webFormatScreenshots: { tablet: "t.png" } }],
+  ]) {
+    let result;
+    try { result = { filled: filledSlots(node(["web", "ios"], metadata)), cover: coverShotOf(node(["web", "ios"], metadata), both), at: shotAt(node(["web"], metadata), webMobile) }; } catch (e) { result = e; }
+    check(`malformed metadata (${label}) degrades to no shot and never throws`, !(result instanceof Error) && result.filled.length === 0 && result.cover === undefined && result.at === undefined, String(result));
+  }
+  check("metadata that is not an object degrades the same way", (() => { try { return filledSlots(node(["web"], "nope")).length === 0 && coverShotOf(node(["web"], 7), both) === undefined; } catch { return false; } })());
+
+  check("filledSlots lists plain platforms first, then formats", keys(filledSlots(full)) === "web,ios,web:mobile", keys(filledSlots(full)));
+  check("filledSlots is empty with no shots", filledSlots(node(["web"], {})).length === 0);
+  check("filledSlots ignores unknown keys", keys(filledSlots(node([], { platformScreenshots: { tv: "tv.png", ios: "ios.png" }, webFormatScreenshots: { tablet: "t.png", desktop: "d.png" } }))) === "ios,web:desktop");
+
+  const shots = (platformScreenshots, webFormatScreenshots) => node(["web", "ios"], { platformScreenshots, webFormatScreenshots });
+  check("cover prefers mobile", coverShotOf(shots({ web: "w.png", ios: "i.png" }, { mobile: "m.png", desktop: "d.png" }), both) === "m.png");
+  check("cover falls to desktop without a mobile shot", coverShotOf(shots({ web: "w.png", ios: "i.png" }, { desktop: "d.png" }), both) === "d.png");
+  check("cover tries the expected slots in shotSlotsOf order: ios beats an unfiled web shot", coverShotOf(shots({ web: "w.png", ios: "i.png" }, {}), both) === "i.png");
+  check("cover falls back to an unfiled web shot once no expected slot has one", coverShotOf(node(["web"], { platformScreenshots: { web: "w.png" } }), both) === "w.png");
+  check("cover falls back to a shot on a platform outside the menu", coverShotOf(node(["web"], { platformScreenshots: { android: "a.png" } }), both) === "a.png");
+  check("an unfiled web shot comes before a stored shot on another platform (filledSlots order)", coverShotOf(node(["ios"], { platformScreenshots: { web: "w.png", android: "a.png" } }), { ...both, platforms: ["ios"] }) === "w.png");
+  check("cover skips an empty expected slot", coverShotOf(shots({ ios: "i.png" }, { mobile: "" }), both) === "i.png");
+  check("cover is undefined with none", coverShotOf(shots({}, {}), both) === undefined && coverShotOf(node(["web"], {}), null) === undefined);
+  check("with no product, cover reads the plain web slot, not a format", coverShotOf(node(["web"], { platformScreenshots: { web: "w.png" }, webFormatScreenshots: { mobile: "m.png" } }), null) === "w.png");
+}
+
 if (failures > 0) process.exit(1);
 console.log("All screenshot checks passed.");
