@@ -281,6 +281,59 @@ async function main() {
   }
 
   // -------------------------------------------------------------------------
+  // pack --inline-assets also inlines metadata.webFormatScreenshots, and labels
+  // a format shot "<node>/web:<format>" — a plain "web" shot stays "<node>/web".
+  // -------------------------------------------------------------------------
+  {
+    const { bundlePath, dir } = fixture();
+    mkdirSync(path.join(dir, "assets"), { recursive: true });
+    writeFileSync(path.join(dir, "assets", "desktop.png"), ASSET_BYTES);
+    const raw = JSON.parse(readFileSync(bundlePath, "utf8"));
+    raw.nodes[0].metadata.webFormatScreenshots = {
+      desktop: "assets/desktop.png",
+      mobile: "assets/gone.png",
+    };
+    writeFileSync(bundlePath, JSON.stringify(raw, null, 2) + "\n");
+
+    const inlined = runPack({ path: bundlePath, inlineAssets: true, cwd: dir });
+    const parsed = JSON.parse(inlined.output);
+    const metadata = parsed.nodes[0].metadata;
+    check(
+      "a relative webFormatScreenshots.desktop path became a byte-accurate data: URI",
+      metadata.webFormatScreenshots.desktop === `data:image/png;base64,${ASSET_BYTES.toString("base64")}`,
+      metadata.webFormatScreenshots.desktop,
+    );
+    check(
+      "a missing format file is reported as V-home/web:mobile and left as-is",
+      inlined.assetWarnings.some((w) => w.startsWith("V-home/web:mobile:")) && metadata.webFormatScreenshots.mobile === "assets/gone.png",
+      JSON.stringify(inlined.assetWarnings),
+    );
+    check(
+      "the inlined format asset is reported as V-home/web:desktop",
+      inlined.inlinedAssets.some((a) => a.nodeId === "V-home" && a.platform === "web:desktop" && a.path === "assets/desktop.png"),
+      JSON.stringify(inlined.inlinedAssets),
+    );
+    check(
+      "the plain web shot is still inlined and labelled web",
+      metadata.platformScreenshots.web.startsWith("data:image/png;base64,") && inlined.inlinedAssets.some((a) => a.platform === "web" && a.path === "assets/home.png"),
+      JSON.stringify(inlined.inlinedAssets),
+    );
+    check("an https:// platform shot is still left untouched next to format shots", metadata.platformScreenshots.ios === "https://cdn.example.com/home-ios.png");
+
+    const plain = runPack({ path: bundlePath, cwd: dir });
+    check(
+      "without --inline-assets the format paths are left exactly as-is",
+      JSON.parse(plain.output).nodes[0].metadata.webFormatScreenshots.desktop === "assets/desktop.png" && plain.inlinedAssets.length === 0,
+    );
+
+    // Hand-edited metadata never makes pack throw.
+    raw.nodes[0].metadata.webFormatScreenshots = ["assets/desktop.png"];
+    writeFileSync(bundlePath, JSON.stringify(raw, null, 2) + "\n");
+    const malformed = runPack({ path: bundlePath, inlineAssets: true, cwd: dir });
+    check("a malformed webFormatScreenshots is skipped, not fatal", malformed.ok === true && !malformed.inlinedAssets.some((a) => a.platform.startsWith("web:")), JSON.stringify(malformed.fatal));
+  }
+
+  // -------------------------------------------------------------------------
   // open on an INVALID bundle: findings reported, never packs/writes/opens.
   // -------------------------------------------------------------------------
   {

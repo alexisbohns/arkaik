@@ -3,6 +3,7 @@ import {
   AnyStatusSchema,
   DecisionStatusSchema,
   EdgeTypeSchema,
+  FormatSchema,
   PlatformSchema,
   SpeciesSchema,
   StakeCatalogSourceSchema,
@@ -15,6 +16,7 @@ import {
   StatusSchema,
   ValueSchema,
   type EdgeTypeId,
+  type FormatId,
   type PlatformId,
   type SpeciesId,
   type StatusId,
@@ -103,6 +105,26 @@ export const PlatformScreenshotMetaMapSchema: z.ZodType<PlatformScreenshotMetaMa
   .meta({ id: "PlatformScreenshotMetaMap", description: "Per-platform screenshot provenance (see PlatformScreenshotMeta)." });
 
 /**
+ * Per-format screenshot of the `web` platform: the same asset values as
+ * {@link PlatformScreenshotsMap}, keyed by format. Status stays per platform;
+ * only the image splits.
+ */
+export type WebFormatScreenshotsMap = Partial<Record<FormatId, string>>;
+export const WebFormatScreenshotsMapSchema: z.ZodType<WebFormatScreenshotsMap> = z.partialRecord(
+  FormatSchema,
+  z.string(),
+).meta({
+  id: "WebFormatScreenshotsMap",
+  description:
+    "Per-format web screenshot: a relative path, an absolute URL, or a data URI (see docs/spec/bundle-format.md § Asset Values).",
+});
+
+export type WebFormatScreenshotMetaMap = Partial<Record<FormatId, PlatformScreenshotMeta>>;
+export const WebFormatScreenshotMetaMapSchema: z.ZodType<WebFormatScreenshotMetaMap> = z
+  .partialRecord(FormatSchema, PlatformScreenshotMetaSchema)
+  .meta({ id: "WebFormatScreenshotMetaMap", description: "Per-format web screenshot provenance (see PlatformScreenshotMeta)." });
+
+/**
  * Known external-reference types (docs/spec/bundle-format.md § References).
  * Unrecognized `type` values are preserved, never rejected — the `(string & {})`
  * arm of `Ref.type` and the free-form `z.string()` in `RefSchema` keep them
@@ -168,6 +190,10 @@ export interface NodeMetadata extends Record<string, unknown> {
   platformScreenshots?: PlatformScreenshotsMap;
   /** Provenance of each current screenshot plus the CI order watermark; written by the screenshot ops only. */
   platformScreenshotMeta?: PlatformScreenshotMetaMap;
+  /** The `web` platform's screenshots per format, beside (never inside) `platformScreenshots`. */
+  webFormatScreenshots?: WebFormatScreenshotsMap;
+  /** Provenance of each current format screenshot, with its CI order watermark. */
+  webFormatScreenshotMeta?: WebFormatScreenshotMetaMap;
   refs?: Ref[];
   /** Acceptance nodes: one Given/When/Then scenario — the How (spec §3.1). */
   gherkin?: string;
@@ -218,6 +244,8 @@ export const NodeMetadataSchema: z.ZodType<NodeMetadata> = z
     platformStatuses: PlatformStatusMapSchema.optional(),
     platformScreenshots: PlatformScreenshotsMapSchema.optional(),
     platformScreenshotMeta: PlatformScreenshotMetaMapSchema.optional(),
+    webFormatScreenshots: WebFormatScreenshotsMapSchema.optional(),
+    webFormatScreenshotMeta: WebFormatScreenshotMetaMapSchema.optional(),
     refs: z.array(RefSchema).optional().meta({ description: "Typed external references on the node." }),
     gherkin: z.string().optional().meta({
       description: "Acceptance nodes only: exactly one Given/When/Then scenario (the How). A second scenario is a second acceptance node.",
@@ -411,6 +439,9 @@ export const ProductDefinitionSchema: z.ZodType<ProductDefinition> = z
     description: z.string().optional().meta({ description: "What this product is." }),
     platforms: z.array(PlatformSchema).meta({
       description: "The platforms this product can ship on; empty means availability is not tracked.",
+    }),
+    web_formats: z.array(FormatSchema).optional().meta({
+      description: "The screen formats web screenshots can take (mobile, desktop); meaningful only when platforms has web.",
     }),
     root_node_id: z.string().optional().meta({ description: "This product's journey anchor." }),
   })

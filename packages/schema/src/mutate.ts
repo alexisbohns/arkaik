@@ -31,8 +31,8 @@ import {
   type EventInput,
 } from "./derive";
 import type { Edge, Node, PlatformScreenshotMeta } from "./bundle";
-import { decideScreenshot, readSlot, type ScreenshotInput } from "./screenshots";
-import type { PlatformId } from "./ids";
+import { decideScreenshot, formatRefusal, readSlot, type ScreenshotInput } from "./screenshots";
+import type { FormatId, PlatformId } from "./ids";
 
 /** The patchable surface of a node: never its identity, never its project. */
 export type NodePatch = Partial<Omit<Node, "id" | "project_id">>;
@@ -51,8 +51,8 @@ export type MutationOp =
    * deterministic tests; it defaults to now.
    */
   | ({ op: "record_screenshot"; ts?: string } & ScreenshotInput)
-  /** Clear one platform slot, keeping its CI watermark; an empty slot is a no-op. */
-  | { op: "remove_screenshot"; node_id: string; platform: PlatformId };
+  /** Clear one slot (a platform, or one `web` format), keeping its CI watermark; an empty slot is a no-op. */
+  | { op: "remove_screenshot"; node_id: string; platform: PlatformId; format?: FormatId };
 
 export type MutationErrorCode =
   | "node_not_found"
@@ -62,6 +62,7 @@ export type MutationErrorCode =
   | "playlist_cycle"
   | "not_shot_bearing"
   | "platform_not_applicable"
+  | "format_not_applicable"
   | "invalid_screenshot";
 
 /**
@@ -354,7 +355,7 @@ export function applyOps(input: MutationInput, ops: readonly MutationOp[]): Muta
         if (decision.kind === "skip") break;
         const ciOrder = op.source === "ci" && typeof op.order === "number" ? op.order : undefined;
         const commit = op.source === "ci" ? op.commit : undefined;
-        const prevWatermark = readSlot(node, op.platform).ciOrder;
+        const prevWatermark = readSlot(node, op.platform, op.format).ciOrder;
         const watermark =
           ciOrder === undefined ? prevWatermark : prevWatermark === undefined ? ciOrder : Math.max(prevWatermark, ciOrder);
         const meta: PlatformScreenshotMeta = {
@@ -365,12 +366,20 @@ export function applyOps(input: MutationInput, ops: readonly MutationOp[]): Muta
           ...(ciOrder !== undefined ? { order: ciOrder } : {}),
           ...(watermark !== undefined ? { ci_order: watermark } : {}),
         };
+        // A format shot lives beside the platform maps, never inside them.
         const updated: Node = {
           ...node,
           metadata: {
             ...node.metadata,
-            platformScreenshots: { ...node.metadata?.platformScreenshots, [op.platform]: op.value },
-            platformScreenshotMeta: { ...node.metadata?.platformScreenshotMeta, [op.platform]: meta },
+            ...(op.format === undefined
+              ? {
+                  platformScreenshots: { ...node.metadata?.platformScreenshots, [op.platform]: op.value },
+                  platformScreenshotMeta: { ...node.metadata?.platformScreenshotMeta, [op.platform]: meta },
+                }
+              : {
+                  webFormatScreenshots: { ...node.metadata?.webFormatScreenshots, [op.format]: op.value },
+                  webFormatScreenshotMeta: { ...node.metadata?.webFormatScreenshotMeta, [op.format]: meta },
+                }),
           },
         };
         const nextNodes = [...nodes];
@@ -381,6 +390,7 @@ export function applyOps(input: MutationInput, ops: readonly MutationOp[]): Muta
           payload: {
             node_id: op.node_id,
             platform: op.platform,
+            ...(op.format !== undefined ? { format: op.format } : {}),
             source: op.source,
             form: op.form,
             // Events never embed asset payloads: a data URI stays in the
@@ -400,23 +410,38 @@ export function applyOps(input: MutationInput, ops: readonly MutationOp[]): Muta
           throw new MutationError("node_not_found", `Node ${op.node_id} not found`, op.node_id);
         }
         const node = nodes[index];
-        const shots = { ...node.metadata?.platformScreenshots };
-        if (!(op.platform in shots)) break; // nothing to clear, nothing to event
-        delete shots[op.platform];
-        const metas = { ...node.metadata?.platformScreenshotMeta };
+        // Like record_screenshot: a format that cannot name a slot is refused before any slot is read.
+        const badFormat = formatRefusal(op.platform, op.format);
+        if (badFormat) throw new MutationError(badFormat.code, badFormat.message, op.node_id);
+        // Deliberately no `platforms` check: that is what lets a slot be cleared after its platform is dropped.
+        const shots = { ...(op.format === undefined ? node.metadata?.platformScreenshots : node.metadata?.webFormatScreenshots) };
+        const slotKey = op.format ?? op.platform;
+        if (!(slotKey in shots)) break; // nothing to clear, nothing to event
+        delete (shots as Record<string, string | undefined>)[slotKey];
+        const metas: Record<string, PlatformScreenshotMeta | undefined> = {
+          ...(op.format === undefined ? node.metadata?.platformScreenshotMeta : node.metadata?.webFormatScreenshotMeta),
+        };
         // The slot is gone; the watermark is not — it is what keeps a late CI
         // re-run from resurrecting the shot a person just removed.
-        const watermark = readSlot(node, op.platform).ciOrder;
-        if (watermark !== undefined) metas[op.platform] = { ci_order: watermark };
-        else delete metas[op.platform];
+        const watermark = readSlot(node, op.platform, op.format).ciOrder;
+        if (watermark !== undefined) metas[slotKey] = { ci_order: watermark };
+        else delete metas[slotKey];
         const updated: Node = {
           ...node,
-          metadata: { ...node.metadata, platformScreenshots: shots, platformScreenshotMeta: metas },
+          metadata: {
+            ...node.metadata,
+            ...(op.format === undefined
+              ? { platformScreenshots: shots, platformScreenshotMeta: metas }
+              : { webFormatScreenshots: shots, webFormatScreenshotMeta: metas }),
+          },
         };
         const nextNodes = [...nodes];
         nextNodes[index] = updated;
         nodes = nextNodes;
-        eventInputs.push({ type: "screenshot.removed", payload: { node_id: op.node_id, platform: op.platform } });
+        eventInputs.push({
+          type: "screenshot.removed",
+          payload: { node_id: op.node_id, platform: op.platform, ...(op.format !== undefined ? { format: op.format } : {}) },
+        });
         break;
       }
     }

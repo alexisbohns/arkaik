@@ -411,7 +411,7 @@ Option surfaces:
 
 A project describes a *family* of apps sharing one graph — an end-user app, a web-only back office, a public API — not one product with three platforms. A **product** names one app in that family and the platforms it may ship on.
 
-Definitions live at `project.metadata.products: ProductDefinition[]` (`id`, `title`, `description?`, `platforms[]`, `root_node_id?`), following the stored-maps precedent exactly: an additive optional field in an already-catchall object, so no `schema_version` bump.
+Definitions live at `project.metadata.products: ProductDefinition[]` (`id`, `title`, `description?`, `platforms[]`, `web_formats?`, `root_node_id?`), following the stored-maps precedent exactly: an additive optional field in an already-catchall object, so no `schema_version` bump.
 
 Membership is stored by some species and derived by others:
 
@@ -429,9 +429,9 @@ Each product may carry its own journey anchor, and the map resolves it in strict
 
 A project declaring **no** products behaves exactly as it did before products existed: one implicit product spanning every platform, every node in it, no warnings, no migration.
 
-Normative text — the definition, membership, and the eight warning-severity validator rules: [spec/bundle-format.md](spec/bundle-format.md) § Products.
+Normative text — the definition, membership, and the ten warning-severity validator rules: [spec/bundle-format.md](spec/bundle-format.md) § Products.
 
-Projections: [packages/schema/src/products.ts](../packages/schema/src/products.ts) (`resolveProducts`, `productOf`, `productPlatforms`, `effectiveNodePlatforms`, `buildProductUsageIndex` / `productsUsingNode`).
+Projections: [packages/schema/src/products.ts](../packages/schema/src/products.ts) (`resolveProducts`, `productOf`, `productPlatforms`, `effectiveNodePlatforms`, `productWebFormats`, `buildProductUsageIndex` / `productsUsingNode`).
 
 App-side scope resolution (the one membership answer every surface asks): [lib/utils/product-scope.ts](../lib/utils/product-scope.ts), [lib/hooks/useProductScope.ts](../lib/hooks/useProductScope.ts).
 
@@ -444,6 +444,18 @@ Platforms are configured in:
 Nodes target one or more platforms; per-platform notes/statuses/screenshots are stored in node metadata, keyed by platform.
 
 **`node.platforms` stays authoritative.** A product supplies a *menu* — the platforms that product may ship on — and readers intersect rather than trust: `effectiveNodePlatforms(node, product)` returns `node.platforms ∩ product.platforms` in `PLATFORM_IDS` order, so a platform outside the menu drops out of the display instead of corrupting it. That is why containment is a validator **warning** and never an error (§ Products).
+
+### Slots versus platforms
+
+A **platform** is where a view ships, and it carries a status. A **slot** is where a screenshot lives: a platform, or one format of `web`. The two differ only for `web`, which can split into a `mobile` and a `desktop` slot (`FORMAT_IDS`, shown in that order).
+
+- **A format never has a status.** Status, notes, parity and delivery stay per platform, so a view live on `web` is live on every web format. A format is a second axis of screenshots only.
+- **A product declares its formats**, in `web_formats` on its definition, a menu like `platforms`. Without it `web` is one plain slot, and nothing changes.
+- **A web app that installs (a PWA) is `web` with formats**, not `ios` or `android`: those name a native build, and a PWA ships once to every device.
+- **`platformScreenshots.web` is the web shot with no format**, never a copy of a format shot. Format shots are in `metadata.webFormatScreenshots` and `webFormatScreenshotMeta`, so a project without formats stores exactly what it stored before.
+- **An event that names no slot belongs to none.** A screenshot event with an unknown format, a format on a platform other than `web`, or an unknown platform is skipped by every reducer, and the cross-check says nothing about it.
+
+Normative text: [spec/bundle-format.md](spec/bundle-format.md) § Web formats and § Asset Values; events: [spec/journal.md](spec/journal.md) § Event Vocabulary. The resolver that says which slots a view is expected to fill, `shotSlotsOf`, is in [packages/schema/src/screenshots.ts](../packages/schema/src/screenshots.ts).
 
 ### The arity rule
 

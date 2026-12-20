@@ -63,6 +63,7 @@ interface ProductDefinition extends Record<string, unknown> {
   title: string;
   description?: string;
   platforms: PlatformId[];   // the menu this product may ship on; MAY be []
+  web_formats?: FormatId[];  // the screen formats its web views are captured in; see Web formats
   root_node_id?: string;     // this product's journey anchor
 }
 ```
@@ -92,6 +93,16 @@ Readers intersect rather than trust: `effectiveNodePlatforms(node, product)` ret
 
 `platforms: []` means availability is not a tracked dimension for this product (a CLI, a public API). Such a product carries a **single lifecycle status**: the intersection above is empty for every node in it, so there is no per-platform breakdown to render.
 
+### Web formats
+
+A web app used on phones and on computers has two screenshots of each view but one delivery. `FORMAT_IDS` is `["mobile", "desktop"]`, always shown in that order. A format is a second axis of **screenshots only**: it is not a platform, and **a format never has a status**. Status, parity and delivery stay per platform, so a view live on `web` is live on both formats. `PLATFORM_IDS` does not change.
+
+`web_formats` is a **menu**, like `platforms`: it lists the formats a product's web views are captured in. Absent or empty means one `web` screenshot slot and no format, exactly as before formats existed. Removing a format hides its shots and deletes none. It is read only when `platforms` includes `web`; `productWebFormats(product)` returns the known ids in `FORMAT_IDS` order and `[]` otherwise, so a stale or malformed definition degrades rather than throws.
+
+A web app that installs (a PWA) is the `web` platform with formats, not `ios` or `android`. Those two name a native build; a PWA ships once, to every device.
+
+A **slot** is a place a screenshot lives: a platform, or one format of `web`. Where the shots are stored and how their events are read is in [§ Asset Values](#asset-values).
+
 ### The degenerate case
 
 A bundle with **no `products` key behaves exactly as it did before products existed**: one implicit product spanning `PLATFORM_IDS`, every node in it, no warnings, and no migration. `productPlatforms(project, productId)` states the whole rule — a project declaring no products returns `PLATFORM_IDS`; `null` (All products) returns the union of every declared menu; a product id returns that product's own menu; and an unknown id resolves like `null`, because a stale scope MUST degrade rather than throw.
@@ -112,10 +123,12 @@ Product findings are reported by `validateBundle()` at **warning severity only**
 | `unassigned-membership` | `warning` | A flow or view carries no membership, in a project that declares products |
 | `acceptance-product-unassigned` | `warning` | An acceptance covers nothing *and* names no product, in a project that declares products. An acceptance that covers something derives its membership from the anchor |
 | `acceptance-covers-span-products` | `warning` | An acceptance's `covers` anchors sit in two or more products, in a project that declares products |
+| `product-web-formats-without-web` | `warning` | A stored definition has a non-empty `web_formats` and its `platforms` lack `web`. The formats are ignored |
+| `screenshot-format-not-in-menu` | `warning` | A node holds a `webFormatScreenshots` shot whose format is not in its product's `web_formats`, when the node's product is declared. The shot is hidden, never lost |
 
-**Four of the eight are ungated**, for two different reasons. `product-duplicate-id` and `product-invalid-id` read the stored array itself, so they fire wherever `project.metadata.products` exists at all — which is precisely what keeps a blank id visible instead of swallowing it. `product-unknown-reference` and `product-membership-wrong-species` are statements about a single node's own stored field, true or false regardless of project state — the same posture that leaves `gherkin-species` and `values-species` ungated. The motivating case for the latter pair is the author who writes `metadata.product` on a handful of nodes before adding `project.metadata.products`; gating them would make exactly that mistake invisible.
+**Five of the ten are ungated**, for two different reasons. `product-duplicate-id`, `product-invalid-id` and `product-web-formats-without-web` read the stored array itself, so they fire wherever `project.metadata.products` exists at all — which is precisely what keeps a blank id visible instead of swallowing it. `product-unknown-reference` and `product-membership-wrong-species` are statements about a single node's own stored field, true or false regardless of project state — the same posture that leaves `gherkin-species` and `values-species` ungated. The motivating case for the latter pair is the author who writes `metadata.product` on a handful of nodes before adding `project.metadata.products`; gating them would make exactly that mistake invisible.
 
-**The other four require at least one declared product**, because "out of menu", "unassigned", and "spans two products" say nothing until something is declared.
+**The other five require at least one declared product**, because "out of menu", "unassigned", and "spans two products" say nothing until something is declared. `screenshot-format-not-in-menu` is among them and stays silent for a node whose product is unknown.
 
 The invariant that holds either way, and that the test suite asserts across every species: a bundle with no `products` key and no `metadata.product` on any node raises **zero** product findings.
 
@@ -255,7 +268,7 @@ interface Ref {
 
 ## Asset Values
 
-Anywhere the format carries an asset (today: `metadata.platformScreenshots`, a per-platform map), the value MUST be one of three forms:
+Anywhere the format carries an asset (today: `metadata.platformScreenshots`, a per-platform map, and `metadata.webFormatScreenshots`, a per-format map for `web`), the value MUST be one of three forms:
 
 | Form | Detection | Where the bytes live | Intended mode |
 |---|---|---|---|
@@ -265,9 +278,13 @@ Anywhere the format carries an asset (today: `metadata.platformScreenshots`, a p
 
 Consumers that cannot resolve a form (the hosted app receiving a relative path, for instance) MUST degrade to a placeholder, never fail the import. `arkaik pack` converts between forms (inline or upload) when producing a self-contained interchange file. Journal events MUST NOT embed asset payloads.
 
-**Size-bomb guidance:** a `data:` value SHOULD stay under 2MB decoded — the same cap the app's own screenshot upload enforces. `validateBundle()` (`@arkaik/schema`) emits a `screenshot-data-uri-size` **warning** (never an error) above that threshold: data URIs are a legitimate legacy form and MUST NOT be rejected on size alone, only flagged so producers can migrate to a hosted or relative-path form.
+**Size-bomb guidance:** a `data:` value SHOULD stay under 2MB decoded — the same cap the app's own screenshot upload enforces. `validateBundle()` (`@arkaik/schema`) emits a `screenshot-data-uri-size` **warning** (never an error) above that threshold, for a format shot as for a platform shot: data URIs are a legitimate legacy form and MUST NOT be rejected on size alone, only flagged so producers can migrate to a hosted or relative-path form.
 
 **Provenance.** `metadata.platformScreenshotMeta[platform]` records how the current slot value got there — `ts`, `source` (`ci` | `manual`), `form`, `commit?`, `order?` — and `ci_order`, the highest CI `order` ever accepted for the slot, which survives a manual shot and a removal (a slot that was removed keeps `{ ci_order }` alone). It is written only by the `record_screenshot` / `remove_screenshot` mutation ops; a producer that patches `platformScreenshots` through `update_node` leaves it stale, and `validateBundle()` warns `screenshot-untracked` when the slot disagrees with the journal.
+
+**Format shots.** A `web` shot with a format lives beside the platform maps, never inside them: `metadata.webFormatScreenshots[format]`, with its provenance in `metadata.webFormatScreenshotMeta[format]` (the same fields, and its own `ci_order` watermark). `platformScreenshots.web` keeps its meaning: the web shot **with no format**. It is never a copy of a format shot, so there is nothing to keep in sync, and a plain `web` slot and a format slot share no value, provenance or watermark. Both new fields are optional, so there is no `schema_version` bump. In a product that declares formats, a leftover unformatted shot is *unfiled*: it stays where it is and fills no format.
+
+`record_screenshot` and `remove_screenshot` take an optional `format`; absent means the platform slot, as before. A `format` on a platform other than `web`, or one that is no known format, is refused with `format_not_applicable`. A format outside the product's `web_formats` is accepted, and earns the `screenshot-format-not-in-menu` warning above. `screenshot-untracked` is judged per slot, formats included, and its path names the field: `metadata.webFormatScreenshots.mobile`. How events name a slot is in [journal.md](journal.md) § Event Vocabulary.
 
 ### Acceptance Nodes
 

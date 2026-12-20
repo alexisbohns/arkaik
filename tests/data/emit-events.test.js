@@ -165,6 +165,36 @@ function main() {
     );
   }
 
+  // --- a format screenshot edit records its PATH, never the blob ------------
+  {
+    const scOld = "data:image/png;base64,OLDFORMATSHOT";
+    const scNew = "data:image/png;base64,NEWFORMATSHOT";
+    const inputs = diffNodeUpdate(
+      { ...baseNode, metadata: { webFormatScreenshots: { mobile: scOld, desktop: "https://s/d.png" } } },
+      { metadata: { webFormatScreenshots: { mobile: scNew, desktop: "https://s/d.png" }, platformNotes: {}, platformStatuses: {} } },
+    );
+    const str = JSON.stringify(toJournalEvents(inputs));
+    check(
+      "format screenshot change → node.updated path only, no blob",
+      inputs.length === 1 &&
+        JSON.stringify(inputs[0].payload.fields) === JSON.stringify(["metadata.webFormatScreenshots.mobile"]) &&
+        !str.includes("data:") &&
+        !str.includes(scOld) &&
+        !str.includes(scNew),
+      str,
+    );
+    // A notes edit that carries the untouched format shots forward records only the note path.
+    const carried = diffNodeUpdate(
+      { ...baseNode, metadata: { platformNotes: { web: "old" }, webFormatScreenshots: { mobile: scOld } } },
+      { metadata: { platformNotes: { web: "new" }, webFormatScreenshots: { mobile: scOld }, platformStatuses: {} } },
+    );
+    check(
+      "a note edit carrying format shots records only the note path",
+      carried.length === 1 && JSON.stringify(carried[0].payload.fields) === JSON.stringify(["metadata.platformNotes.web"]),
+      JSON.stringify(carried),
+    );
+  }
+
   // --- a title rename keeps from/to (single short top-level scalar) ----------
   {
     const inputs = diffNodeUpdate(baseNode, { title: "Home v2" });

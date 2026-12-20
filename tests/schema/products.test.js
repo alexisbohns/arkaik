@@ -16,6 +16,10 @@ const {
   buildProductUsageIndex,
   productsUsingNode,
   validateBundle,
+  parseBundle,
+  productWebFormats,
+  isFormatId,
+  FORMAT_IDS,
 } = loadSchema();
 
 let failures = 0;
@@ -551,6 +555,117 @@ assert(
     .filter((f) => PRODUCT_RULES.includes(f.rule))
     .every((f) => f.severity === "warning"),
   "every product finding is warning severity",
+);
+
+// --- web formats (docs/superpowers/specs/2026-12-20-web-screen-formats-design.md) ---
+assert(JSON.stringify(FORMAT_IDS) === JSON.stringify(["mobile", "desktop"]), "FORMAT_IDS is mobile then desktop");
+assert(isFormatId("mobile") && isFormatId("desktop"), "isFormatId accepts the known formats");
+assert(!isFormatId("tablet") && !isFormatId("__proto__") && !isFormatId(null) && !isFormatId(1), "isFormatId rejects everything else");
+
+const formatsProduct = (over) => ({ id: "jeu", title: "Jeu", platforms: ["web"], ...over });
+assert(
+  JSON.stringify(productWebFormats(formatsProduct({ web_formats: ["desktop", "mobile", "desktop"] }))) ===
+    JSON.stringify(["mobile", "desktop"]),
+  "productWebFormats deduplicates and orders by FORMAT_IDS",
+);
+assert(
+  JSON.stringify(productWebFormats(formatsProduct({ web_formats: ["desktop", "tablet", 3] }))) === JSON.stringify(["desktop"]),
+  "productWebFormats drops unknown ids",
+);
+assert(
+  productWebFormats(formatsProduct({ platforms: ["ios"], web_formats: ["mobile"] })).length === 0,
+  "productWebFormats is [] when the product has no web platform",
+);
+assert(productWebFormats(formatsProduct({ web_formats: "mobile" })).length === 0, "productWebFormats is [] for a non-array web_formats");
+assert(productWebFormats(formatsProduct()).length === 0, "productWebFormats is [] for a product with no web_formats");
+assert(productWebFormats(formatsProduct({ platforms: "web", web_formats: ["mobile"] })).length === 0, "productWebFormats is [] for malformed platforms");
+assert(productWebFormats(null).length === 0 && productWebFormats(undefined).length === 0, "productWebFormats tolerates null and undefined");
+
+const formatsBundle = (products, nodes = []) => ({
+  version: "2",
+  project: {
+    id: "p",
+    title: "P",
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+    metadata: { products },
+  },
+  nodes,
+  edges: [],
+});
+
+const roundTrip = parseBundle(
+  formatsBundle(
+    [formatsProduct({ web_formats: ["mobile", "desktop"] })],
+    [
+      node({
+        metadata: {
+          product: "jeu",
+          webFormatScreenshots: { mobile: "assets/m.png", desktop: "assets/d.png" },
+          webFormatScreenshotMeta: { mobile: { source: "manual", form: "path", ci_order: 3 } },
+        },
+      }),
+    ],
+  ),
+);
+assert(roundTrip.success, "parseBundle accepts web_formats and the format screenshot fields");
+assert(
+  roundTrip.success &&
+    JSON.stringify(roundTrip.data.project.metadata.products[0].web_formats) === JSON.stringify(["mobile", "desktop"]) &&
+    roundTrip.data.nodes[0].metadata.webFormatScreenshots.desktop === "assets/d.png" &&
+    roundTrip.data.nodes[0].metadata.webFormatScreenshotMeta.mobile.ci_order === 3,
+  "parseBundle round-trips web_formats, webFormatScreenshots and webFormatScreenshotMeta",
+);
+assert(
+  !parseBundle(formatsBundle([formatsProduct({ web_formats: ["tablet"] })])).success,
+  "parseBundle rejects web_formats: [tablet]",
+);
+assert(
+  !parseBundle(formatsBundle([formatsProduct()], [node({ metadata: { webFormatScreenshots: { tablet: "x.png" } } })])).success,
+  "parseBundle rejects a format screenshot keyed by an unknown format",
+);
+
+const withoutWeb = findingsFor(formatsBundle([formatsProduct({ platforms: ["ios"], web_formats: ["mobile"] })]));
+assert(withoutWeb.rules.includes("product-web-formats-without-web"), "web_formats on a product without web is reported");
+assert(withoutWeb.result.valid === true, "product-web-formats-without-web never invalidates the bundle");
+assert(
+  withoutWeb.result.findings.find((f) => f.rule === "product-web-formats-without-web").severity === "warning",
+  "product-web-formats-without-web is a warning",
+);
+assert(
+  !findingsFor(formatsBundle([formatsProduct({ web_formats: ["mobile"] })])).rules.includes("product-web-formats-without-web"),
+  "web_formats on a web product is silent",
+);
+
+const desktopShot = { product: "jeu", webFormatScreenshots: { desktop: "assets/d.png" } };
+const offMenu = findingsFor(formatsBundle([formatsProduct({ web_formats: ["mobile"] })], [node({ metadata: desktopShot })]));
+assert(offMenu.rules.includes("screenshot-format-not-in-menu"), "a desktop shot on a mobile-only product is reported");
+assert(offMenu.result.valid === true, "screenshot-format-not-in-menu never invalidates the bundle");
+assert(
+  offMenu.result.findings.find((f) => f.rule === "screenshot-format-not-in-menu").path === "nodes[0].metadata.webFormatScreenshots",
+  "screenshot-format-not-in-menu points at the format shots",
+);
+assert(
+  !findingsFor(formatsBundle([formatsProduct({ web_formats: ["mobile", "desktop"] })], [node({ metadata: desktopShot })])).rules.includes(
+    "screenshot-format-not-in-menu",
+  ),
+  "a shot inside the menu is silent",
+);
+assert(
+  findingsFor(formatsBundle([formatsProduct()], [node({ metadata: desktopShot })])).rules.includes("screenshot-format-not-in-menu"),
+  "a product declaring no formats has an empty menu, so any format shot is reported",
+);
+assert(
+  !findingsFor(formatsBundle([formatsProduct({ web_formats: ["mobile"] })], [node({ metadata: { webFormatScreenshots: { desktop: "assets/d.png" } } })])).rules.includes(
+    "screenshot-format-not-in-menu",
+  ),
+  "a view naming no product is silent",
+);
+assert(
+  !findingsFor(formatsBundle([formatsProduct({ web_formats: ["mobile"] })], [node({ metadata: { ...desktopShot, product: "nope" } })])).rules.includes(
+    "screenshot-format-not-in-menu",
+  ),
+  "a view naming an undeclared product is silent",
 );
 
 process.exit(failures === 0 ? 0 : 1);
