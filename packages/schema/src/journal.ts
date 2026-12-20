@@ -14,14 +14,15 @@
  * journal-events.ts.
  */
 
-import type { SpeciesId, StatusId, PlatformId, EdgeTypeId } from "./ids";
+import type { SpeciesId, StatusId, PlatformId, FormatId, EdgeTypeId } from "./ids";
+import { isFormatId } from "./ids";
 import type { DecisionStatusId } from "./decision";
 import type { StakeProvenanceId } from "./stake";
 import { normalizeStatus } from "./legacy-status";
 // Other half of the journal.ts <-> screenshots.ts cycle (screenshots.ts value-imports
 // `orderEvents`). Both sides only call the other inside functions, never at module
 // load, which keeps the CommonJS test loader and the esbuild validator bundle safe.
-import { reduceScreenshotSlots } from "./screenshots";
+import { parseSlotKey, reduceScreenshotSlots, slotKeyOf, type ShotSlotKey } from "./screenshots";
 
 /**
  * The v1 event vocabulary (docs/spec/journal.md § Event Vocabulary). The list
@@ -272,6 +273,8 @@ export interface ScreenshotRecordedEvent extends JournalEvent {
   type: "screenshot.recorded";
   node_id: string;
   platform: PlatformId;
+  /** The `web` screen format the shot is of; absent is the plain platform slot. */
+  format?: FormatId;
   source: ScreenshotSource;
   form: ScreenshotForm;
   url?: string;
@@ -285,6 +288,8 @@ export interface ScreenshotRemovedEvent extends JournalEvent {
   type: "screenshot.removed";
   node_id: string;
   platform: PlatformId;
+  /** The `web` screen format cleared; absent is the plain platform slot. */
+  format?: FormatId;
 }
 
 /**
@@ -837,12 +842,23 @@ export function crossCheckJournal(bundle: Record<string, unknown>): JournalFindi
     if (nodeId === undefined) return;
     const metadata = isRecord(n.metadata) ? n.metadata : {};
     const shots = isRecord(metadata.platformScreenshots) ? metadata.platformScreenshots : {};
+    const formatShots = isRecord(metadata.webFormatScreenshots) ? metadata.webFormatScreenshots : {};
     const eventSlots = slots.get(nodeId);
-    const platforms = new Set<string>([...Object.keys(shots), ...(eventSlots ? eventSlots.keys() : [])]);
-    for (const platform of platforms) {
-      const last = eventSlots?.get(platform);
+    // Slot keys the snapshot holds, plus those the journal names. A format key
+    // that is no known format is not a slot.
+    const keys = new Set<string>(Object.keys(shots));
+    for (const format of Object.keys(formatShots)) {
+      if (isFormatId(format)) keys.add(slotKeyOf({ platform: "web", format }));
+    }
+    for (const key of eventSlots ? eventSlots.keys() : []) keys.add(key);
+    for (const key of keys) {
+      const last = eventSlots?.get(key as ShotSlotKey);
       if (last === undefined) continue; // legacy slot, no history
-      const slot = typeof shots[platform] === "string" ? (shots[platform] as string) : undefined;
+      const slotInfo = parseSlotKey(key);
+      const format = slotInfo?.format ?? null;
+      const where = format === null ? `platformScreenshots.${key}` : `webFormatScreenshots.${format}`;
+      const stored = format === null ? shots[key] : formatShots[format];
+      const slot = typeof stored === "string" ? stored : undefined;
       let says: string;
       let agrees: boolean;
       if (last === null) {
@@ -858,9 +874,9 @@ export function crossCheckJournal(bundle: Record<string, unknown>): JournalFindi
       }
       if (!agrees) {
         findings.push({
-          path: `nodes[${index}].metadata.platformScreenshots.${platform}`,
+          path: `nodes[${index}].metadata.${where}`,
           rule: "screenshot-untracked",
-          message: `Node "${nodeId}": platformScreenshots.${platform} is ${slot === undefined ? "empty" : `"${slot}"`} but the journal's last screenshot event says ${says} — write screenshots through record_screenshot, not update_node.`,
+          message: `Node "${nodeId}": ${where} is ${slot === undefined ? "empty" : `"${slot}"`} but the journal's last screenshot event says ${says} — write screenshots through record_screenshot, not update_node.`,
           severity: "warning",
         });
       }

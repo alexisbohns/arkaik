@@ -27,7 +27,7 @@ export interface ScreenshotEntry {
   detail?: string;
 }
 
-export type ScreenshotRefusalReason = "unknown_node" | "not_shot_bearing" | "platform_not_applicable" | "invalid_url";
+export type ScreenshotRefusalReason = "unknown_node" | "not_shot_bearing" | "platform_not_applicable" | "format_not_applicable" | "invalid_url";
 
 export interface ScreenshotRefusal {
   index: number;

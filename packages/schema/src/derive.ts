@@ -228,8 +228,8 @@ export function diffNodeUpdate(current: Node, patch: Partial<Node>): EventInput[
         events.push(...diffPlatformStatuses(nodeId, currentBase, nextBase, prevMeta[key], nextMeta[key]));
       } else if (key === "refs") {
         events.push(...diffRefs(nodeId, prevMeta[key], nextMeta[key]));
-      } else if (key === "platformScreenshots" || key === "platformNotes") {
-        // Map-typed: record only each changed platform PATH — never the value,
+      } else if (key === "platformScreenshots" || key === "platformNotes" || key === "webFormatScreenshots") {
+        // Map-typed: record only each changed platform (or web format) PATH — never the value,
         // so a screenshot data-URI is structurally excluded from the event.
         for (const platform of changedMapKeys(prevMeta[key], nextMeta[key])) {
           changedPaths.push(`metadata.${key}.${platform}`);

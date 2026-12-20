@@ -18,18 +18,53 @@
  *   `ci_order` watermark — a re-run or a rebase arriving late is a
  *   `stale_order` skip, never a late overwrite;
  * - the same value again is an `unchanged` skip, so a re-run writes nothing.
+ *
+ * ## Slots (docs/superpowers/specs/2026-12-20-web-screen-formats-design.md)
+ * A *slot* is a platform, or one format (mobile, desktop) of `web`. Each slot
+ * has its own value, provenance and CI watermark; a plain `web` slot and a
+ * `web` format slot never share any of them.
  */
 
 import type { Node } from "./bundle";
-import type { PlatformId } from "./ids";
+import { PLATFORM_IDS, isFormatId, type FormatId, type PlatformId } from "./ids";
 import type { JournalEvent, ScreenshotForm, ScreenshotSource } from "./journal";
 // The only value import. Never call it at module load: journal.ts will import this module back (cycle), and the CommonJS test loader only tolerates that for calls made inside functions.
 import { orderEvents } from "./journal";
+
+/** One place a screenshot lives: a platform, or (`web` only) one of its formats. `format: null` is the plain platform slot. */
+export interface ShotSlot {
+  platform: PlatformId;
+  format: FormatId | null;
+}
+
+/** A slot as a map key: the platform id, or `web:<format>`. A plain slot keeps its platform id, so keys written before formats existed still hold. */
+export type ShotSlotKey = PlatformId | `web:${FormatId}`;
+
+function isPlatformId(value: unknown): value is PlatformId {
+  return typeof value === "string" && (PLATFORM_IDS as readonly string[]).includes(value);
+}
+
+export function slotKeyOf(slot: ShotSlot): ShotSlotKey {
+  return slot.format === null ? slot.platform : (`web:${slot.format}` as const);
+}
+
+/** The slot a key names, or null for anything `slotKeyOf` cannot have produced. */
+export function parseSlotKey(key: unknown): ShotSlot | null {
+  if (typeof key !== "string") return null;
+  if (isPlatformId(key)) return { platform: key, format: null };
+  if (key.startsWith("web:")) {
+    const format = key.slice("web:".length);
+    if (isFormatId(format)) return { platform: "web", format };
+  }
+  return null;
+}
 
 /** The caller-supplied shape of a `record_screenshot` op, before any node is consulted. */
 export interface ScreenshotInput {
   node_id: string;
   platform: PlatformId;
+  /** One screen format of `web`; absent is the plain platform slot. Only `web` has formats. */
+  format?: FormatId;
   source: ScreenshotSource;
   form: ScreenshotForm;
   /** The slot value: an `https://` URL, a relative path, or an image data URI — per `form`. */
@@ -39,7 +74,12 @@ export interface ScreenshotInput {
   detail?: string;
 }
 
-export type ScreenshotRefusalCode = "node_not_found" | "not_shot_bearing" | "platform_not_applicable" | "invalid_screenshot";
+export type ScreenshotRefusalCode =
+  | "node_not_found"
+  | "not_shot_bearing"
+  | "platform_not_applicable"
+  | "format_not_applicable"
+  | "invalid_screenshot";
 export type ScreenshotSkipReason = "stale_order" | "unchanged";
 
 export type ScreenshotDecision =
@@ -74,13 +114,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The shared loose reader of a slot's value and CI watermark; a hand-edited bundle cannot make it throw. */
-export function readSlot(node: Node, platform: PlatformId): { value: string | undefined; ciOrder: number | undefined } {
-  const md = isRecord(node.metadata) ? node.metadata : {};
-  const shots = isRecord(md.platformScreenshots) ? md.platformScreenshots : {};
-  const metas = isRecord(md.platformScreenshotMeta) ? md.platformScreenshotMeta : {};
-  const meta = isRecord(metas[platform]) ? metas[platform] : {};
-  const rawValue = shots[platform];
+/**
+ * Whether `format` may name a slot of `platform`: absent (the plain platform
+ * slot), or a known format of `web`. The one check both screenshot ops share.
+ * The hosted route casts ops without checking their shape, so `format` is
+ * `unknown` here: `null`, `"tablet"` and `"__proto__"` are all refused.
+ */
+export function formatRefusal(platform: PlatformId, format: unknown): { code: "format_not_applicable"; message: string } | null {
+  if (format === undefined) return null;
+  if (!isFormatId(format)) return { code: "format_not_applicable", message: `${JSON.stringify(format) ?? String(format)} is not a screen format (mobile, desktop)` };
+  if (platform !== "web") return { code: "format_not_applicable", message: `${platform} has no screen formats; only web does` };
+  return null;
+}
+
+/**
+ * The shared loose reader of a slot's value and CI watermark; a hand-edited
+ * bundle cannot make it throw. A `format` reads the `web` format maps, so call
+ * it only with a format `formatRefusal` accepted.
+ */
+export function readSlot(node: Node, platform: PlatformId, format?: FormatId): { value: string | undefined; ciOrder: number | undefined } {
+  const md: Record<string, unknown> = isRecord(node.metadata) ? node.metadata : {};
+  const rawShots = format === undefined ? md.platformScreenshots : md.webFormatScreenshots;
+  const rawMetas = format === undefined ? md.platformScreenshotMeta : md.webFormatScreenshotMeta;
+  const shots = isRecord(rawShots) ? rawShots : {};
+  const metas = isRecord(rawMetas) ? rawMetas : {};
+  const key = format ?? platform;
+  const meta = isRecord(metas[key]) ? metas[key] : {};
+  const rawValue = shots[key];
   const value = typeof rawValue === "string" ? rawValue : undefined;
   const rawOrder = meta.ci_order;
   const ciOrder = typeof rawOrder === "number" ? rawOrder : undefined;
@@ -93,6 +153,9 @@ export function readSlot(node: Node, platform: PlatformId): { value: string | un
  */
 export function decideScreenshot(node: Node | undefined, input: ScreenshotInput): ScreenshotDecision {
   if (!node) return { kind: "refuse", code: "node_not_found", message: `Node ${input.node_id} not found` };
+  // Before anything reads a slot: a format that cannot name one is refused whatever else is wrong.
+  const badFormat = formatRefusal(input.platform, input.format);
+  if (badFormat) return { kind: "refuse", ...badFormat };
   if (!SHOT_BEARING_SPECIES.includes(node.species)) {
     return { kind: "refuse", code: "not_shot_bearing", message: `${node.id} is a ${node.species}; only views and acceptances carry screenshots` };
   }
@@ -109,7 +172,7 @@ export function decideScreenshot(node: Node | undefined, input: ScreenshotInput)
   if (input.source === "ci" && (typeof input.order !== "number" || !Number.isInteger(input.order) || input.order < 0)) {
     return { kind: "refuse", code: "invalid_screenshot", message: "a ci screenshot needs a non-negative integer order" };
   }
-  const slot = readSlot(node, input.platform);
+  const slot = readSlot(node, input.platform, input.format);
   if (input.source === "ci" && slot.ciOrder !== undefined && typeof input.order === "number" && input.order < slot.ciOrder) {
     return { kind: "skip", reason: "stale_order" };
   }
@@ -121,13 +184,24 @@ export function decideScreenshot(node: Node | undefined, input: ScreenshotInput)
 // History reducers
 // ---------------------------------------------------------------------------
 
-/** Every `screenshot.*` event for one slot, in `(ts, id)` order. */
-export function screenshotHistory(events: readonly JournalEvent[], nodeId: string, platform: PlatformId): JournalEvent[] {
-  return orderEvents(
-    events.filter(
-      (ev) => (ev.type === "screenshot.recorded" || ev.type === "screenshot.removed") && ev.node_id === nodeId && ev.platform === platform,
-    ),
-  );
+/**
+ * The slot a `screenshot.*` event belongs to, or null when it belongs to none.
+ * No `format` is the plain platform slot; a `format` that is unknown, or sits
+ * on a platform other than `web`, names no slot, so every reducer skips it.
+ */
+function eventSlotKey(ev: JournalEvent): ShotSlotKey | null {
+  if (ev.type !== "screenshot.recorded" && ev.type !== "screenshot.removed") return null;
+  if (typeof ev.node_id !== "string" || typeof ev.platform !== "string") return null;
+  const format: unknown = ev.format;
+  if (format === undefined) return isPlatformId(ev.platform) ? slotKeyOf({ platform: ev.platform, format: null }) : null;
+  if (ev.platform !== "web" || !isFormatId(format)) return null;
+  return slotKeyOf({ platform: "web", format });
+}
+
+/** Every `screenshot.*` event for one slot (a platform, or one format of `web`), in `(ts, id)` order. */
+export function screenshotHistory(events: readonly JournalEvent[], nodeId: string, platform: PlatformId, format?: FormatId): JournalEvent[] {
+  const key = slotKeyOf({ platform, format: format ?? null });
+  return orderEvents(events.filter((ev) => ev.node_id === nodeId && eventSlotKey(ev) === key));
 }
 
 /**
@@ -136,19 +210,24 @@ export function screenshotHistory(events: readonly JournalEvent[], nodeId: strin
  * case `null`. `undefined` when the journal says nothing about the slot (a
  * legacy shot written through `update_node`, or no shot at all).
  */
-export function currentScreenshot(events: readonly JournalEvent[], nodeId: string, platform: PlatformId): JournalEvent | null | undefined {
-  return reduceScreenshotSlots(orderEvents(events)).get(nodeId)?.get(platform);
+export function currentScreenshot(
+  events: readonly JournalEvent[],
+  nodeId: string,
+  platform: PlatformId,
+  format?: FormatId,
+): JournalEvent | null | undefined {
+  return reduceScreenshotSlots(orderEvents(events)).get(nodeId)?.get(slotKeyOf({ platform, format: format ?? null }));
 }
 
-/** Last screenshot event per (node, platform) over events already in (ts, id) order: the last `screenshot.recorded`, or `null` after a `screenshot.removed`. Slots the journal never mentions are absent. */
-export function reduceScreenshotSlots(ordered: readonly JournalEvent[]): Map<string, Map<string, JournalEvent | null>> {
-  const slots = new Map<string, Map<string, JournalEvent | null>>();
+/** Last screenshot event per (node, slot) over events already in (ts, id) order: the last `screenshot.recorded`, or `null` after a `screenshot.removed`. Slots the journal never mentions are absent, and an event that names no slot is skipped. */
+export function reduceScreenshotSlots(ordered: readonly JournalEvent[]): Map<string, Map<ShotSlotKey, JournalEvent | null>> {
+  const slots = new Map<string, Map<ShotSlotKey, JournalEvent | null>>();
   for (const ev of ordered) {
-    if (ev.type !== "screenshot.recorded" && ev.type !== "screenshot.removed") continue;
-    if (typeof ev.node_id !== "string" || typeof ev.platform !== "string") continue;
-    let byPlatform = slots.get(ev.node_id);
-    if (!byPlatform) { byPlatform = new Map(); slots.set(ev.node_id, byPlatform); }
-    byPlatform.set(ev.platform, ev.type === "screenshot.removed" ? null : ev);
+    const key = eventSlotKey(ev);
+    if (key === null) continue;
+    let bySlot = slots.get(ev.node_id as string);
+    if (!bySlot) { bySlot = new Map(); slots.set(ev.node_id as string, bySlot); }
+    bySlot.set(key, ev.type === "screenshot.removed" ? null : ev);
   }
   return slots;
 }
