@@ -6,7 +6,7 @@ import { Ban, CloudDownload, CloudUpload, Info } from "lucide-react";
 import { DEFAULT_MAP_DISPLAY, type ResolvedMapDisplay } from "@arkaik/schema";
 import type { StatusId } from "@/lib/config/statuses";
 import type { PlatformId } from "@/lib/config/platforms";
-import type { NodeMetadata, PlatformStatusMap, PlatformScreenshotsMap } from "@/lib/data/types";
+import type { NodeMetadata, PlatformStatusMap } from "@/lib/data/types";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { blockedByOf } from "@/lib/utils/blocked";
@@ -149,19 +149,15 @@ function ViewNodeComponent({ data }: NodeProps) {
   const apiInbound = (data.apiInbound as ViewApiRelation[] | undefined) ?? [];
   const apiOutbound = (data.apiOutbound as ViewApiRelation[] | undefined) ?? [];
   const coverUrl = typeof data.coverUrl === "string" ? data.coverUrl : undefined;
-  const platformScreenshots = (data.platformScreenshots as PlatformScreenshotsMap | undefined) ?? {};
-  // Deliberately the *declared* list: the clamp governs what the card claims to
-  // ship on, not which artwork it can find. Narrowing this too would blank the
-  // thumbnail of a view whose only screenshot happens to sit on a platform the
-  // clamp removed, which tells the reader nothing and loses the picture.
-  const firstScreenshot = declaredPlatforms.reduce<string | undefined>(
-    (found, p) => found ?? platformScreenshots[p], undefined,
-  );
+  // The builder's one cover answer (`coverShotOf`: expected slots first, then
+  // any stored shot) — the height estimate reads the same field, so the layout
+  // reserves exactly the image drawn here.
+  const shotUrl = typeof data.shotUrl === "string" && data.shotUrl !== "" ? data.shotUrl : undefined;
   const findingSummary = data.findingSummary as NodeFindingSummary | undefined;
   const onOpenDetails = data.onOpenDetails as (() => void) | undefined;
   const onZoomShot = data.onZoomShot as (() => void) | undefined;
   const ghostClass = STATUS_GHOST_STYLES[status];
-  const imageUrl = display.images ? firstScreenshot ?? coverUrl : undefined;
+  const imageUrl = display.images ? shotUrl ?? coverUrl : undefined;
   const showPlatformRows = display.view_platforms === "rows" && platforms.length > 0;
   const showPlatformChips = display.view_platforms === "chips" && platforms.length > 0;
   const hasInboundApi = apiInbound.length > 0;
@@ -205,7 +201,7 @@ function ViewNodeComponent({ data }: NodeProps) {
           {imageUrl && (
             <div
               role="img"
-              aria-label={`${label} ${firstScreenshot ? "screenshot" : "cover"}`}
+              aria-label={`${label} ${shotUrl ? "screenshot" : "cover"}`}
               className={`h-28 overflow-hidden rounded-md border border-border bg-muted bg-cover bg-center ${onZoomShot ? "cursor-zoom-in" : ""}`}
               style={{ backgroundImage: `url(${imageUrl})` }}
               onClick={onZoomShot ? (event) => { event.stopPropagation(); onZoomShot(); } : undefined}

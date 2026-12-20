@@ -419,6 +419,30 @@ test("the copy's nested metadata is its own, not just its top level", () => {
   assert.equal(original.metadata.playlist.entries.length, 1);
 });
 
+test("web format shots and their provenance carry over like platform shots, and stay the copy's own", () => {
+  // A duplicate is a starting point rather than a blank, so the evidence
+  // travels: `webFormatScreenshots` beside `platformScreenshots`, and the
+  // provenance of each beside its own.
+  const original = node("V-notes", "view", {
+    platforms: ["web"],
+    metadata: {
+      platformScreenshots: { web: "https://shots.example/w.png" },
+      platformScreenshotMeta: { web: { source: "manual" } },
+      webFormatScreenshots: { mobile: "https://shots.example/m.png", desktop: "https://shots.example/d.png" },
+      webFormatScreenshotMeta: { mobile: { source: "ci", ci_order: 3 } },
+    },
+  });
+  const copy = duplicateNodeDraft(original, { id: "V-notes-2", title: "Notes again" });
+  assert.deepEqual(copy.metadata.webFormatScreenshots, original.metadata.webFormatScreenshots);
+  assert.deepEqual(copy.metadata.webFormatScreenshotMeta, { mobile: { source: "ci", ci_order: 3 } });
+  assert.deepEqual(copy.metadata.platformScreenshots, original.metadata.platformScreenshots);
+  assert.deepEqual(copy.metadata.platformScreenshotMeta, original.metadata.platformScreenshotMeta);
+  copy.metadata.webFormatScreenshots.mobile = "https://shots.example/other.png";
+  copy.metadata.webFormatScreenshotMeta.mobile.ci_order = 9;
+  assert.equal(original.metadata.webFormatScreenshots.mobile, "https://shots.example/m.png");
+  assert.equal(original.metadata.webFormatScreenshotMeta.mobile.ci_order, 3);
+});
+
 test("the copy's platforms array is its own", () => {
   // The same hazard as the metadata one, one level up: `platforms` is a
   // top-level array, and a spread would have shared it.

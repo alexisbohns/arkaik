@@ -53,5 +53,36 @@ check(
 );
 check("a relative path stays a placeholder", summarizeBundle(bundleWith("assets/web/a.png")).previewAsset.kind === "placeholder");
 
+// A web format shot is a screenshot too — and the same privacy rule applies to it.
+const formatBundle = (shots, extra = {}) => ({
+  project: { title: "P" },
+  nodes: [{ id: "V-a", species: "view", metadata: { webFormatScreenshots: shots, ...extra } }],
+  edges: [],
+});
+check(
+  "a public format shot is an image",
+  JSON.stringify(summarizeBundle(formatBundle({ desktop: "https://shots.example/d.png" })).previewAsset) === JSON.stringify({ kind: "image", src: "https://shots.example/d.png" }),
+);
+check(
+  "a private format shot is a placeholder, never its url",
+  JSON.stringify(summarizeBundle(formatBundle({ mobile: `https://arkaik.app/api/graph/projects/prj_x/assets/${HASH}.png` })).previewAsset) === JSON.stringify({ kind: "placeholder" }),
+);
+check(
+  "a private format shot is not skipped for a later public one in the same node",
+  summarizeBundle(formatBundle({ mobile: `https://arkaik.app/api/graph/projects/prj_x/assets/${HASH}.png`, desktop: "https://shots.example/d.png" })).previewAsset.kind === "placeholder",
+);
+check(
+  "a platform shot still comes before a format shot on the same node",
+  summarizeBundle(formatBundle({ desktop: "https://shots.example/d.png" }, { platformScreenshots: { web: "https://shots.example/p.png" } })).previewAsset.src === "https://shots.example/p.png",
+);
+check(
+  "a malformed format map is no shot, and does not throw",
+  [null, "nope", 3, ["https://shots.example/d.png"], { desktop: 7 }].every((shots) => summarizeBundle(formatBundle(shots)).previewAsset.kind === "none"),
+);
+check(
+  "a malformed platform map does not hide a format shot after it",
+  summarizeBundle(formatBundle({ desktop: "https://shots.example/d.png" }, { platformScreenshots: "nope" })).previewAsset.kind === "image",
+);
+
 console.log(failures === 0 ? "\nAll publik preview tests passed." : `\n${failures} publik preview test(s) FAILED.`);
 process.exit(failures === 0 ? 0 : 1);

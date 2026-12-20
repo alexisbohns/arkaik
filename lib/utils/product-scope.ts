@@ -372,9 +372,36 @@ export function scopedPlatforms(
   node: Pick<Node, "species" | "platforms" | "metadata">,
   scope: ProductScope,
 ): PlatformId[] {
+  return effectiveNodePlatforms(node, scopedProduct(node, scope));
+}
+
+/**
+ * **The product a node's own facts answer to**, written once: the stored
+ * product, else — for an acceptance, when the caller holds a `graph` — the one
+ * product its anchors derive, else the scoped product.
+ *
+ * The derived step is what lets an acceptance that stores no product but
+ * covers a game view show the game's screen formats under All products, where
+ * `scope.product` is null. It asks for exactly one: an acceptance covering views
+ * of two products has no single menu to read, and guessing one would show the
+ * wrong formats. {@link scopedPlatforms} passes no graph, so its answers are
+ * what they were before formats existed.
+ */
+export function scopedProduct(
+  // `id` is optional because only the derived step reads it, and that step needs a graph.
+  node: Pick<Node, "species" | "metadata"> & { id?: string },
+  scope: ProductScope,
+  graph?: ProductGraph,
+): ProductDefinition | null {
   const ownId = productOf(node);
   const own = ownId === null ? null : scope.productsById.get(ownId) ?? null;
-  return effectiveNodePlatforms(node, own ?? scope.product);
+  if (own) return own;
+  if (graph !== undefined && node.id !== undefined && node.species === "acceptance") {
+    const derived = [...productsOfNode({ ...node, id: node.id }, graph)];
+    const only = derived.length === 1 ? scope.productsById.get(derived[0]) : undefined;
+    if (only) return only;
+  }
+  return scope.product;
 }
 
 /* --- Maps ------------------------------------------------------------------

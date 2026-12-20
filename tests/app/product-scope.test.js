@@ -34,6 +34,10 @@ const {
   productLabelsOfNode,
   productLabels,
   scopedPlatforms,
+  scopedProduct,
+  slotLabel,
+  FORMATS,
+  buildProductGraph,
   scopedRollupPlatforms,
   flowGaugePlatforms,
   buildProductUsageIndex,
@@ -1047,6 +1051,80 @@ assert(
   isMembershipSettled(describeProductMembership(unassignedView, singleScope)) === false &&
     isMembershipSettled(adminMembership) === false,
   "membership: unassigned is never settled, and two products are never settled",
+);
+
+// --- Slots: a platform, or one format of web ---------------------------------
+
+assert(
+  eq(FORMATS, [
+    { id: "mobile", label: "Mobile", icon: "Smartphone" },
+    { id: "desktop", label: "Desktop", icon: "Monitor" },
+  ]),
+  "FORMATS lists mobile then desktop, labelled and iconed",
+);
+assert(
+  slotLabel({ platform: "web", format: "mobile" }, false) === "Mobile" &&
+    slotLabel({ platform: "web", format: "desktop" }, false) === "Desktop",
+  "slotLabel: a format alone reads Mobile / Desktop",
+);
+assert(
+  slotLabel({ platform: "web", format: "mobile" }, true) === "Web mobile" &&
+    slotLabel({ platform: "web", format: "desktop" }, true) === "Web desktop",
+  "slotLabel: a format beside other platforms names its platform",
+);
+assert(
+  slotLabel({ platform: "ios", format: null }, false) === "iOS" &&
+    slotLabel({ platform: "ios", format: null }, true) === "iOS" &&
+    slotLabel({ platform: "web", format: null }, true) === "Web",
+  "slotLabel: a plain slot is its platform's label, multi-platform or not",
+);
+
+// --- scopedProduct: the product a node's own facts answer to -------------------
+
+const GAME = { id: "jeu", title: "Jeu", platforms: ["web"], web_formats: ["mobile", "desktop"] };
+const SITE = { id: "site", title: "Site", platforms: ["web"] };
+const slotsBundle = { project: { id: "P5", metadata: { products: [GAME, SITE] } } };
+const slotsAll = resolveProductScope(slotsBundle, null);
+const slotsGame = resolveProductScope(slotsBundle, "jeu");
+const gameView = { id: "V-jeu", species: "view", platforms: ["web"], metadata: { product: "jeu" } };
+const siteView = { id: "V-site", species: "view", platforms: ["web"], metadata: { product: "site" } };
+const orphanAcceptance = { id: "AC-jeu", species: "acceptance", platforms: ["web"], metadata: {} };
+const mixedAcceptance = { id: "AC-both", species: "acceptance", platforms: ["web"], metadata: {} };
+const slotsGraph = buildProductGraph(
+  [gameView, siteView, orphanAcceptance, mixedAcceptance],
+  [
+    { id: "c1", source_id: "AC-jeu", target_id: "V-jeu", edge_type: "covers" },
+    { id: "c2", source_id: "AC-both", target_id: "V-jeu", edge_type: "covers" },
+    { id: "c3", source_id: "AC-both", target_id: "V-site", edge_type: "covers" },
+  ],
+);
+assert(
+  scopedProduct(gameView, slotsAll)?.id === "jeu" && scopedProduct(siteView, slotsAll)?.id === "site",
+  "scopedProduct: a stored product wins, under All products too",
+);
+assert(
+  scopedProduct({ id: "V-x", species: "view", platforms: ["web"], metadata: {} }, slotsGame)?.id === "jeu",
+  "scopedProduct: a node that stores none falls back to the scoped product",
+);
+assert(
+  scopedProduct({ id: "V-x", species: "view", platforms: ["web"], metadata: {} }, slotsAll) === null,
+  "scopedProduct: …and to null when nothing is scoped",
+);
+assert(
+  scopedProduct(orphanAcceptance, slotsAll) === null,
+  "scopedProduct: with no graph an acceptance is not derived (scopedPlatforms's answers do not change)",
+);
+assert(
+  scopedProduct(orphanAcceptance, slotsAll, slotsGraph)?.id === "jeu",
+  "scopedProduct: an acceptance storing no product but covering a game view is the game, under All products",
+);
+assert(
+  scopedProduct(mixedAcceptance, slotsAll, slotsGraph) === null,
+  "scopedProduct: an acceptance covering views of two products is null under All products",
+);
+assert(
+  eq(scopedPlatforms(orphanAcceptance, slotsAll), ["web"]) && eq(scopedPlatforms(gameView, slotsAll), ["web"]),
+  "scopedPlatforms still answers the node's own menu with no graph",
 );
 
 fs.rmSync(BUILD_DIR, { recursive: true, force: true });

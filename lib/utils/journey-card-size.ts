@@ -34,8 +34,8 @@ export function estimateJourneyCardSize(node: Pick<Node, "type" | "data">): Size
     case "view": {
       const display = data.display as Record<string, unknown> | undefined;
       const platforms = (data.platforms as string[] | undefined) ?? [];
-      const screenshots = data.platformScreenshots as Record<string, string> | undefined;
-      const hasScreenshot = screenshots != null && Object.values(screenshots).some(Boolean);
+      // The builder's one cover answer (`coverShotOf`); `ViewNode` reads the same field.
+      const hasScreenshot = typeof data.shotUrl === "string" && data.shotUrl !== "";
       const hasCover = typeof data.coverUrl === "string";
       const showsImage = display?.images !== false && (hasScreenshot || hasCover);
       const showsRows = display?.view_platforms === "rows" && platforms.length > 0;

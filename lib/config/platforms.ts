@@ -1,10 +1,20 @@
-import type { PlatformId } from "@arkaik/schema";
+import type { FormatId, PlatformId, ShotSlot } from "@arkaik/schema";
 
 export const PLATFORMS = [
   { id: "web",     label: "Web",     icon: "Monitor" },
   { id: "ios",     label: "iOS",     icon: "Apple" },
   { id: "android", label: "Android", icon: "Bot" },
 ] as const satisfies readonly { id: PlatformId; label: string; icon: string }[];
+
+/**
+ * The screen formats of `web`, in the order they are always displayed
+ * (`FORMAT_IDS` in @arkaik/schema). A format is a place a screenshot goes, never
+ * a status-bearing platform.
+ */
+export const FORMATS = [
+  { id: "mobile",  label: "Mobile",  icon: "Smartphone" },
+  { id: "desktop", label: "Desktop", icon: "Monitor" },
+] as const satisfies readonly { id: FormatId; label: string; icon: string }[];
 
 /**
  * The human label for a platform id, **taking `unknown`**.
@@ -25,6 +35,17 @@ export const PLATFORMS = [
  */
 export function platformLabel(platform: unknown): string {
   return PLATFORMS.find((entry) => entry.id === platform)?.label ?? String(platform);
+}
+
+/**
+ * What to call a screenshot slot on screen. A format reads `Mobile` on its own,
+ * and `Web mobile` once other platforms are in scope — the platform name appears
+ * only when it is needed to tell slots apart. A plain slot is its platform.
+ */
+export function slotLabel(slot: ShotSlot, multiPlatform: boolean): string {
+  if (slot.format === null) return platformLabel(slot.platform);
+  const format = FORMATS.find((entry) => entry.id === slot.format)?.label ?? String(slot.format);
+  return multiPlatform ? `${platformLabel(slot.platform)} ${format.toLowerCase()}` : format;
 }
 
 export type { PlatformId };
