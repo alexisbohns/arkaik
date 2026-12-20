@@ -1,6 +1,8 @@
 "use client";
 
-import { PLATFORMS, type PlatformId } from "@/lib/config/platforms";
+import type { FormatId } from "@arkaik/schema";
+
+import { FORMATS, PLATFORMS, type PlatformId } from "@/lib/config/platforms";
 import { cn } from "@/lib/utils";
 
 /**
@@ -53,6 +55,8 @@ interface PlatformToggleGroupProps {
   minLength?: number;
   /** Accessible name for the group. */
   ariaLabel?: string;
+  /** The id of the line that explains the group, so a screen reader reads it with the name. */
+  ariaDescribedBy?: string;
   className?: string;
 }
 
@@ -62,15 +66,79 @@ export function PlatformToggleGroup({
   options,
   minLength = 0,
   ariaLabel = "Platforms",
+  ariaDescribedBy,
   className,
 }: PlatformToggleGroupProps) {
   const menu = options ? PLATFORMS.filter((platform) => options.includes(platform.id)) : PLATFORMS;
 
-  function toggle(platformId: PlatformId) {
-    const selected = value.includes(platformId);
-    const next = selected
-      ? value.filter((entry) => entry !== platformId)
-      : [...value, platformId];
+  return (
+    <ToggleGroup
+      menu={menu}
+      value={value}
+      onChange={onChange}
+      minLength={minLength}
+      ariaLabel={ariaLabel}
+      ariaDescribedBy={ariaDescribedBy}
+      className={className}
+    />
+  );
+}
+
+interface FormatToggleGroupProps {
+  value: FormatId[];
+  onChange: (next: FormatId[]) => void;
+  ariaLabel?: string;
+  ariaDescribedBy?: string;
+  className?: string;
+}
+
+/**
+ * The screen formats of `web`, drawn as the same connected button group as the
+ * platforms above them: a format is a place a screenshot goes, and choosing
+ * which ones a product keeps is the same multi-select. Order follows `FORMATS`.
+ */
+export function FormatToggleGroup({
+  value,
+  onChange,
+  ariaLabel = "Web formats",
+  ariaDescribedBy,
+  className,
+}: FormatToggleGroupProps) {
+  return (
+    <ToggleGroup
+      menu={FORMATS}
+      value={value}
+      onChange={onChange}
+      minLength={0}
+      ariaLabel={ariaLabel}
+      ariaDescribedBy={ariaDescribedBy}
+      className={className}
+    />
+  );
+}
+
+interface ToggleGroupProps<T extends string> {
+  menu: readonly { id: T; label: string }[];
+  value: T[];
+  onChange: (next: T[]) => void;
+  minLength: number;
+  ariaLabel: string;
+  ariaDescribedBy?: string;
+  className?: string;
+}
+
+function ToggleGroup<T extends string>({
+  menu,
+  value,
+  onChange,
+  minLength,
+  ariaLabel,
+  ariaDescribedBy,
+  className,
+}: ToggleGroupProps<T>) {
+  function toggle(id: T) {
+    const selected = value.includes(id);
+    const next = selected ? value.filter((entry) => entry !== id) : [...value, id];
     if (next.length < minLength) return;
     onChange(next);
   }
@@ -79,21 +147,22 @@ export function PlatformToggleGroup({
     <div
       role="group"
       aria-label={ariaLabel}
+      aria-describedby={ariaDescribedBy}
       data-slot="segmented-control"
       className={cn("flex flex-wrap items-center", className)}
     >
-      {menu.map((platform) => {
-        const selected = value.includes(platform.id);
+      {menu.map((entry) => {
+        const selected = value.includes(entry.id);
 
         return (
           <button
-            key={platform.id}
+            key={entry.id}
             type="button"
             aria-pressed={selected}
-            onClick={() => toggle(platform.id)}
+            onClick={() => toggle(entry.id)}
             className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-medium whitespace-nowrap outline-none"
           >
-            {platform.label}
+            {entry.label}
           </button>
         );
       })}
