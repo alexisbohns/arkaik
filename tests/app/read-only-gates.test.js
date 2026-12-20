@@ -158,7 +158,7 @@ for (const [file, reason] of Object.entries(ALLOWLIST)) {
     "ProjectPanels derives `canEdit` from useCanEdit()",
     canEditInit && canEditInit.getText(panels),
   );
-  for (const name of ["onUpdate", "intake", "onDelete", "onCreateNode", "relations"]) {
+  for (const name of ["onUpdate", "onScreenshot", "intake", "onDelete", "onCreateNode", "relations"]) {
     const init = consts.get(name);
     const ok =
       init !== undefined &&
@@ -168,6 +168,25 @@ for (const [file, reason] of Object.entries(ALLOWLIST)) {
     assert(ok, `ProjectPanels drops ${name} for a reader (canEdit ? … : undefined)`, init && init.getText(panels));
   }
   assert(!/\bonUpdate=\{pageOnUpdate\}|\bintake=\{pageIntake\}/.test(source), "ProjectPanels never forwards the page's raw onUpdate/intake");
+}
+
+// Without `onScreenshot` no panel section may hold a screenshot write: the handlers
+// come from one hook, which answers none of them. `PlatformVariants` then draws no
+// control (platform-variants-gates.test.js).
+{
+  const hook = fs.readFileSync(path.join(ROOT, "lib", "hooks", "useShotWrites.ts"), "utf8");
+  assert(/if \(!onScreenshot\) return \{ busy \};/.test(hook), "useShotWrites hands out no writer without onScreenshot");
+  for (const name of ["NodeDetailPanel.tsx", "AcceptancePlatformsSection.tsx"]) {
+    const file = path.join(ROOT, "components", "panels", name);
+    const parsed = parse(file);
+    const variants = elements(parsed, parsed).filter((el) => el.tag === "PlatformVariants");
+    assert(variants.length === 1, `${name} mounts PlatformVariants once`);
+    for (const prop of ["onRecordScreenshot", "onRemoveScreenshot", "onFileShot"]) {
+      const value = variants[0] && attrText(parsed, variants[0].opening, prop);
+      assert(value === `{shotWrites.${prop}}`, `${name}: ${prop} comes from useShotWrites`, value);
+    }
+    assert(/const shotWrites = useShotWrites\(node, onScreenshot\);/.test(fs.readFileSync(file, "utf8")), `${name}: shotWrites follows onScreenshot`);
+  }
 }
 
 // Copy and guards a reader must not meet: advice to create something, and a

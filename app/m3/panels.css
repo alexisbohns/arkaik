@@ -712,6 +712,64 @@
   outline: 3px solid var(--md-secondary);
   outline-offset: 2px;
 }
+/* A web product's formats: one labelled area each, side by side from 24rem. */
+:root .np-pv-formats {
+  container: np-formats / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+:root .np-pv-format-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.875rem 0.625rem;
+}
+:root .np-pv-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-width: 0;
+}
+:root .np-pv-slot-name {
+  padding-inline: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--md-on-surface-variant);
+}
+:root .np-pv-file {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+@container np-formats (width >= 24rem) {
+  :root .np-pv-format-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* Half the width: a square keeps a phone's shot as tall as it was alone. */
+  :root .np-pv-format-grid .np-pv-shot[data-size="compact"] .np-pv-shot-frame {
+    aspect-ratio: 1;
+  }
+  :root .np-pv-format-grid .np-pv-drop {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.5rem;
+    text-align: center;
+  }
+}
+/* Two columns too narrow for a field and its button on one line. */
+@container np-formats (24rem <= width < 36rem) {
+  :root .np-pv-format-grid .np-pv-url {
+    flex-direction: column;
+  }
+  :root .np-pv-format-grid .np-pv-url > input {
+    flex: none;
+    width: 100%;
+    border-radius: 1.25rem 1.25rem var(--mx-joint, 5px) var(--mx-joint, 5px);
+  }
+  :root .np-pv-format-grid .np-pv-url > button {
+    border-radius: var(--mx-joint, 5px) var(--mx-joint, 5px) 1.25rem 1.25rem;
+  }
+}
 :root .np-pv-notes textarea {
   display: block;
   width: 100%;

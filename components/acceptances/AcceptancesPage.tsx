@@ -244,8 +244,8 @@ export function AcceptancesPage({ mode }: { mode: "directory" | "monitor" }) {
         scope={scope}
         history
         onUpdate={handleNodeUpdate}
-        onScreenshot={async (op) => {
-          await applyMutations([op]);
+        onScreenshot={async (ops) => {
+          await applyMutations(ops);
         }}
         onCreateAcceptanceForAnchor={handleCreateAcceptanceForAnchor}
         intake={intake}

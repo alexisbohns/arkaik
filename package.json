@@ -48,6 +48,8 @@
     "test:assets": "node tests/services/assets.test.js && node tests/services/assets-routes.test.js",
     "test:publik-preview": "node tests/app/publik-preview.test.js",
     "test:screenshot-staleness": "node tests/app/screenshot-staleness.test.js",
+    "test:screenshot-ops": "node tests/app/screenshot-ops.test.js",
+    "test:describe-event": "node tests/app/describe-event.test.js",
     "test:arkademy-schema": "node tests/app/arkademy-schema.test.js",
     "test:arkademy-api": "node tests/services/arkademy-api.test.js",
     "test:arkademy-paragraph": "node tests/app/arkademy-paragraph.test.js",

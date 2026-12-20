@@ -7,10 +7,12 @@ import { PlusIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
   buildProductUsageIndex,
+  productWebFormats,
   resolveKritikLibrary,
   resolveMapDisplay,
   type MapDefinition,
   type MapDisplayOptions,
+  type ShotSlot,
 } from "@arkaik/schema";
 import { JourneyCanvas } from "@/components/graph/JourneyCanvas";
 import type { CanvasFocus } from "@/components/graph/Canvas";
@@ -38,9 +40,8 @@ import { useProjectPanels } from "@/lib/hooks/useProjectPanels";
 import { useKeyboardShortcuts } from "@/lib/hooks/useKeyboardShortcuts";
 import { generateNodeId, edgeId } from "@/lib/utils/id";
 import { wouldCreateCycle } from "@/lib/utils/cycle";
-import { productDisplayTitle, type ProductGraph } from "@/lib/utils/product-scope";
+import { productDisplayTitle, scopedProduct, type ProductGraph } from "@/lib/utils/product-scope";
 import type { SpeciesId } from "@/lib/config/species";
-import type { PlatformId } from "@/lib/config/platforms";
 import type { Node as DataNode, Edge as DataEdge, PlaylistEntry } from "@/lib/data/types";
 import type { EdgeTypeId } from "@/lib/config/edge-types";
 import {
@@ -54,6 +55,7 @@ import {
   resolveJourneySelection,
 } from "@/lib/utils/journey-graph";
 import { buildNodeFindingIndex } from "@/lib/utils/quality";
+import { previewSlots } from "@/lib/utils/screenshot-ops";
 
 interface JourneyMapProps {
   projectId: string;
@@ -88,7 +90,7 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
   const [touchedFlows, setTouchedFlows] = useState<Set<string> | null>(null);
   const [toggled, setToggled] = useState<{ nodeId: string; version: number } | null>(null);
   const [zoomNode, setZoomNode] = useState<DataNode | null>(null);
-  const [zoomPlatform, setZoomPlatform] = useState<PlatformId | undefined>(undefined);
+  const [zoomSlot, setZoomSlot] = useState<ShotSlot | undefined>(undefined);
   const [newNodeOpen, setNewNodeOpen] = useState(false);
   const [newNodePreset, setNewNodePreset] = useState<{ parentId: string; species: SpeciesId; insertBeforeId?: string } | null>(null);
   const [insertBetweenOpen, setInsertBetweenOpen] = useState(false);
@@ -651,12 +653,15 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
       onOpenDetails: (node: DataNode) => openNode({ nodeId: node.id }),
       onZoomShot: (node: DataNode) => {
         setZoomNode(node);
-        setZoomPlatform(undefined);
+        setZoomSlot(undefined);
       },
       onInsertBetween: canEdit ? handleInsertBetween : undefined,
     }),
     [canEdit, handleAddChildNode, handleInsertBetween, openNode, toggleFlow],
   );
+
+  // The preview only ever opens on a view, whose product is its own or the scoped one.
+  const zoomProduct = zoomNode ? scopedProduct(zoomNode, scope) : null;
 
   // The product this journey reads through, as a reader would name it. Falls
   // back to the id for a scope pointing at a product the project no longer
@@ -713,16 +718,16 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
         scope={scope}
         history
         onUpdate={handleNodeUpdate}
-        onScreenshot={async (op) => {
-          await applyMutations([op]);
+        onScreenshot={async (ops) => {
+          await applyMutations(ops);
         }}
         onDelete={handleDeleteNodeRequest}
         onCreateNode={handleCreateNodeFromPanel}
         intake={intake}
         relations={relations}
-        onZoomShot={(node, platform) => {
+        onZoomShot={(node, slot) => {
           setZoomNode(node);
-          setZoomPlatform(platform);
+          setZoomSlot(slot);
         }}
       >
         {selection.emptyReason !== null ? (
@@ -790,7 +795,9 @@ export function JourneyMap({ projectId, definition }: JourneyMapProps) {
         open={zoomNode !== null}
         onOpenChange={(open) => { if (!open) setZoomNode(null); }}
         node={zoomNode ?? undefined}
-        initialPlatform={zoomPlatform}
+        slots={zoomNode ? previewSlots(zoomNode, zoomProduct) : []}
+        initialSlot={zoomSlot}
+        hasFormats={productWebFormats(zoomProduct).length > 0}
       />
       <NewNodeForm
         key={newNodePreset ? `preset-${newNodePreset.parentId}-${newNodePreset.species}` : "default"}

@@ -4,8 +4,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { ProjectPanels, type PyramidPanelData } from "@/components/panels/ProjectPanels";
 import type { ScreenshotPanelOp } from "@/lib/utils/screenshot-ops";
-import type { KritikLibrary, QualitySection, QualityTrend } from "@arkaik/schema";
-import type { PlatformId } from "@/lib/config/platforms";
+import type { KritikLibrary, QualitySection, QualityTrend, ShotSlot } from "@arkaik/schema";
 import type { Edge, Node } from "@/lib/data/types";
 import type { ProductScope } from "@/lib/utils/product-scope";
 import type { AcceptanceIntake } from "@/lib/hooks/useAcceptanceIntake";
@@ -52,7 +51,7 @@ interface PageShellProps {
   history?: boolean;
   onUpdate?: (id: string, patch: Partial<Omit<Node, "id" | "project_id">>) => Promise<void> | void;
   /** Screenshot writes as ops — see `ProjectPanels`. */
-  onScreenshot?: (op: ScreenshotPanelOp) => Promise<void> | void;
+  onScreenshot?: (ops: ScreenshotPanelOp[]) => Promise<void> | void;
   onDelete?: (nodeId: string) => void;
   onCreateNode?: (species: "flow" | "view", title: string) => Promise<Node>;
   onCreateAcceptanceForAnchor?: (anchor: Node, title: string) => Promise<Node>;
@@ -60,7 +59,7 @@ interface PageShellProps {
   intake?: AcceptanceIntake;
   /** Writing a node's relations — see `useNodeRelations`. */
   relations?: NodeRelations;
-  onZoomShot?: (node: Node, platform: PlatformId) => void;
+  onZoomShot?: (node: Node, slot: ShotSlot) => void;
   /** Kritik state for criterion panels — see `ProjectPanels`. Quality only. */
   qualitySection?: QualitySection;
   qualityLibrary?: KritikLibrary;

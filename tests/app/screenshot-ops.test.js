@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+
+/**
+ * The panel's screenshot ops (lib/utils/screenshot-ops.ts): filing a web shot
+ * that has no format yet, which slots a surface lists, what each control is
+ * called, and the metadata patch a status or notes edit sends.
+ *
+ * Filing is checked through the real `applyOps`, because what matters is the
+ * graph it leaves behind: the picture moved, its date did not, nothing was lost.
+ */
+
+const { loadSchema } = require("../schema/load-schema");
+const { loadAppModule } = require("./load-app-module");
+
+const { applyOps } = loadSchema();
+const ops = loadAppModule("lib/utils/screenshot-ops.ts", "screenshot-ops");
+
+let failures = 0;
+function check(name, cond, detail) {
+  if (cond) console.log(`PASS: ${name}`);
+  else { failures++; console.log(`FAIL: ${name}${detail === undefined ? "" : ` — ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`); }
+}
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+const TS = "2026-11-02T10:00:00.000Z";
+const URL = "https://shots.example/home.png";
+const DATA = "data:image/png;base64,AAAA";
+const view = (metadata, platforms = ["web"]) => ({ id: "V-home", project_id: "P", species: "view", title: "Home", status: "live", platforms, metadata });
+const ciMeta = { ts: TS, source: "ci", form: "url", commit: "abc", order: 12, ci_order: 12 };
+const ciView = (over = {}) => view({ platformScreenshots: { web: URL }, platformScreenshotMeta: { web: ciMeta }, ...over });
+const apply = (node, list) => applyOps({ project: { id: "P", title: "P" }, nodes: [node], edges: [] }, list, { actor: "test" });
+
+// --- fileShotOps -------------------------------------------------------------
+{
+  const node = ciView();
+  const filed = ops.fileShotOps(node, "mobile");
+  check("a CI shot: record under the format with its own provenance, then remove the plain slot", eq(filed, [
+    { op: "record_screenshot", node_id: "V-home", platform: "web", format: "mobile", form: "url", value: URL, source: "ci", commit: "abc", order: 12, ts: TS },
+    { op: "remove_screenshot", node_id: "V-home", platform: "web" },
+  ]), filed);
+  const after = apply(node, filed).nodes[0].metadata;
+  check("applied: the picture is the mobile shot", after.webFormatScreenshots.mobile === URL, after);
+  check("applied: its date is unchanged", after.webFormatScreenshotMeta.mobile.ts === TS, after);
+  check("applied: its commit and order are unchanged", after.webFormatScreenshotMeta.mobile.commit === "abc" && after.webFormatScreenshotMeta.mobile.order === 12);
+  check("applied: the plain web slot is empty", after.platformScreenshots.web === undefined, after);
+}
+{
+  for (const [value, form] of [[DATA, "data"], [URL, "url"], ["shots/home.png", "path"]]) {
+    const node = view({ platformScreenshots: { web: value } });
+    const filed = ops.fileShotOps(node, "desktop");
+    const record = filed && filed[0];
+    check(`a legacy shot (${form}) is refiled by hand, its form read off the value, with no ts`,
+      record && record.source === "manual" && record.form === form && !("ts" in record) && !("commit" in record) && !("order" in record), filed);
+    check(`…and applies (${form})`, filed && apply(node, filed).nodes[0].metadata.webFormatScreenshots.desktop === value);
+  }
+}
+for (const missing of ["commit", "order"]) {
+  const meta = { ...ciMeta };
+  delete meta[missing];
+  const filed = ops.fileShotOps(ciView({ platformScreenshotMeta: { web: meta } }), "mobile");
+  check(`a CI shot with no ${missing} is refiled by hand and keeps its ts`,
+    filed && filed[0].source === "manual" && filed[0].ts === TS && !("commit" in filed[0]) && !("order" in filed[0]), filed);
+}
+{
+  // The target was emptied by hand but still remembers CI order 20: recording order 12 as CI would be
+  // skipped as stale, and the remove right behind it would then delete the only copy.
+  const node = ciView({ webFormatScreenshotMeta: { mobile: { ci_order: 20 } } });
+  const after = apply(node, ops.fileShotOps(node, "mobile")).nodes[0].metadata;
+  check("a target whose CI watermark is newer still receives the picture", after.webFormatScreenshots.mobile === URL, after);
+  check("…with its date, and the watermark kept", after.webFormatScreenshotMeta.mobile.ts === TS && after.webFormatScreenshotMeta.mobile.ci_order === 20, after);
+}
+check("a full target gives null", ops.fileShotOps(ciView({ webFormatScreenshots: { mobile: "https://x.example/m.png" } }), "mobile") === null);
+check("…while the other format is still open", ops.fileShotOps(ciView({ webFormatScreenshots: { mobile: "https://x.example/m.png" } }), "desktop") !== null);
+check("an empty source gives null", ops.fileShotOps(view({}), "mobile") === null && ops.fileShotOps(view(undefined), "mobile") === null);
+
+// --- a status or notes edit --------------------------------------------------
+{
+  const node = view({
+    platformScreenshots: { ios: URL },
+    webFormatScreenshots: { mobile: "m.png", desktop: "d.png" },
+    webFormatScreenshotMeta: { mobile: ciMeta, desktop: { ts: TS, source: "manual", form: "path" } },
+  });
+  for (const [label, fields] of [["status", { platformStatuses: { web: "live" } }], ["notes", { platformNotes: { web: "Fine" } }]]) {
+    const patch = ops.platformFieldsPatch(node, fields);
+    const after = apply(node, [{ op: "update_node", node_id: node.id, patch }]).nodes[0].metadata;
+    check(`a ${label} edit leaves both format shots and their provenance in place`,
+      eq(after.webFormatScreenshots, node.metadata.webFormatScreenshots) && eq(after.webFormatScreenshotMeta, node.metadata.webFormatScreenshotMeta), after);
+    check(`…leaves the platform shots, and writes the ${label}`,
+      eq(after.platformScreenshots, { ios: URL }) && Object.entries(fields).every(([key, value]) => eq(after[key], value)), after);
+  }
+}
+
+// --- what a panel lists ------------------------------------------------------
+const formats = { id: "game", title: "Game", platforms: ["web", "ios"], web_formats: ["desktop", "mobile"] };
+const plain = { id: "app", title: "App", platforms: ["web", "ios"] };
+const keys = (slots) => slots.map((s) => (s.format ? `web:${s.format}` : s.platform)).join(",");
+{
+  const node = ciView({ webFormatScreenshots: { mobile: "m.png" }, webFormatScreenshotMeta: { mobile: { ts: TS } } });
+  const withFormats = ops.panelShots(node, ["web", "ios"], formats);
+  check("panel: web expands to mobile then desktop", keys(withFormats.slots) === "web:mobile,web:desktop,ios", keys(withFormats.slots));
+  check("panel: the plain web shot is unfiled once formats are declared", withFormats.unfiled === URL);
+  check("panel: shots and provenance are keyed by slot",
+    withFormats.shots["web:mobile"] === "m.png" && withFormats.screenshotMeta["web:mobile"].ts === TS && withFormats.screenshotMeta.web.commit === "abc", withFormats);
+  for (const product of [null, plain]) {
+    const without = ops.panelShots(node, ["web", "ios"], product);
+    check("panel: without formats web is an ordinary slot and nothing is unfiled",
+      keys(without.slots) === "web,ios" && without.unfiled === undefined && without.shots.web === URL, without);
+  }
+  check("panel: no unfiled shot when the plain slot is empty", ops.panelShots(view({}), ["web"], formats).unfiled === undefined);
+  const odd = view({ platformScreenshots: "nope", platformScreenshotMeta: 7, webFormatScreenshots: { mobile: 3 }, webFormatScreenshotMeta: null });
+  check("panel: malformed stored maps read as no shots", eq(ops.panelShots(odd, ["web"], formats).shots, {}));
+}
+
+// --- what the preview pages --------------------------------------------------
+{
+  const full = view({ platformScreenshots: { web: "w.png", android: "a.png" }, webFormatScreenshots: { mobile: "m.png", desktop: "d.png" } }, ["ios", "web"]);
+  check("preview: without formats or format shots, exactly the view's own platforms, in its own order",
+    keys(ops.previewSlots(view({ platformScreenshots: { web: "w.png" } }, ["ios", "web"]), plain)) === "ios,web");
+  check("preview: web expands in place, and the unfiled shot is still reachable", keys(ops.previewSlots(full, formats)) === "ios,web:mobile,web:desktop,web", keys(ops.previewSlots(full, formats)));
+  check("preview: shots in a format the product no longer declares stay reachable", keys(ops.previewSlots(full, plain)) === "ios,web,web:mobile,web:desktop", keys(ops.previewSlots(full, plain)));
+  check("preview: an empty undeclared format is not listed",
+    keys(ops.previewSlots(view({ webFormatScreenshots: { mobile: "m.png" } }), { ...formats, web_formats: ["mobile"] })) === "web:mobile");
+}
+
+// --- control names -----------------------------------------------------------
+const slot = (platform, format = null) => ({ platform, format });
+check("names: a plain slot beside other platforms reads as before formats existed", eq(ops.shotControlNames(slot("web"), true), {
+  image: "Screenshot for Web", open: "Open the screenshot for Web larger", upload: "Upload a screenshot for Web", url: "Screenshot URL for Web", remove: "Remove screenshot",
+}), ops.shotControlNames(slot("web"), true));
+check("names: a plain slot on its own names no platform", eq(ops.shotControlNames(slot("web"), false), {
+  image: "Screenshot", open: "Open the screenshot larger", upload: "Upload a screenshot", url: "Screenshot URL", remove: "Remove screenshot",
+}), ops.shotControlNames(slot("web"), false));
+check("names: every control of a format names its slot", eq(ops.shotControlNames(slot("web", "desktop"), true), {
+  image: "Web desktop screenshot", open: "Open the Web desktop screenshot larger", upload: "Upload Web desktop screenshot", url: "Web desktop screenshot URL", remove: "Remove Web desktop screenshot",
+}), ops.shotControlNames(slot("web", "desktop"), true));
+check("names: a web-only product names the format alone", ops.shotControlNames(slot("web", "mobile"), false).upload === "Upload Mobile screenshot");
+
+process.exit(failures > 0 ? 1 : 0);

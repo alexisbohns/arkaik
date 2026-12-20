@@ -485,8 +485,8 @@ export default function ProjectLibraryPage() {
         scope={scope}
         history
         onUpdate={handleNodeUpdate}
-        onScreenshot={async (op) => {
-          await applyMutations([op]);
+        onScreenshot={async (ops) => {
+          await applyMutations(ops);
         }}
         onCreateNode={handleCreateNodeFromPanel}
         intake={intake}

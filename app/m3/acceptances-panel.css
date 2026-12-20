@@ -261,6 +261,14 @@
   max-width: 100%;
   max-height: 14rem;
 }
+.kap-pnote-figure {
+  gap: .375rem;
+  margin: 0;
+  display: grid;
+}
+.kap-pnote-figure > figcaption {
+  padding-inline: 0;
+}
 /* How / Why: a block each, headed by a small shape, the shape's name and what it holds. */
 :root .kap-au {
   color: var(--md-on-surface);

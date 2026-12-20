@@ -58,6 +58,8 @@
 /tests/app/.test-build-relation-lines-*/
 /tests/app/.test-build-quality/
 /tests/app/.test-build-screenshot-staleness/
+/tests/app/.test-build-screenshot-ops/
+/tests/app/.test-build-describe-event/
 /tests/app/.test-build-screen-wall/
 /tests/app/.test-build-screen-inspector/
 /tests/app/.test-build-arkademy/

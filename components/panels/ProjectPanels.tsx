@@ -19,8 +19,7 @@ import { RawBundlePanel } from "@/components/panels/RawBundlePanel";
 import { SplitAcceptanceDialog } from "@/components/panels/SplitAcceptanceDialog";
 import { DuplicateNodeDialog } from "@/components/panels/DuplicateNodeDialog";
 import { EmptyState } from "@/components/ui/empty-state";
-import { deriveQualityMatrix, type KritikLibrary, type QualitySection, type QualityTrend } from "@arkaik/schema";
-import type { PlatformId } from "@/lib/config/platforms";
+import { deriveQualityMatrix, type KritikLibrary, type QualitySection, type QualityTrend, type ShotSlot } from "@arkaik/schema";
 import type { Edge, Node } from "@/lib/data/types";
 import { useProjectPanels } from "@/lib/hooks/useProjectPanels";
 import { usePageNodePanelHost } from "@/lib/hooks/usePageCommands";
@@ -67,8 +66,8 @@ interface ProjectPanelsProps {
   /** Whether node panels carry a History section — see `PageShell`. */
   history?: boolean;
   onUpdate?: (id: string, patch: Partial<Omit<Node, "id" | "project_id">>) => Promise<void> | void;
-  /** Screenshot writes as ops (`record_screenshot` / `remove_screenshot`), forwarded to every node panel. */
-  onScreenshot?: (op: ScreenshotPanelOp) => Promise<void> | void;
+  /** Screenshot writes as ops (`record_screenshot` / `remove_screenshot`), forwarded to every node panel. One call is one batch: the ops land or fail together. */
+  onScreenshot?: (ops: ScreenshotPanelOp[]) => Promise<void> | void;
   onDelete?: (nodeId: string) => void;
   onCreateNode?: (species: "flow" | "view", title: string) => Promise<Node>;
   onCreateAcceptanceForAnchor?: (anchor: Node, title: string) => Promise<Node>;
@@ -84,7 +83,7 @@ interface ProjectPanelsProps {
    * every line there read-only and drops the empty ones.
    */
   relations?: NodeRelations;
-  onZoomShot?: (node: Node, platform: PlatformId) => void;
+  onZoomShot?: (node: Node, slot: ShotSlot) => void;
   /**
    * The project's Kritik state, for criterion panels.
    *
