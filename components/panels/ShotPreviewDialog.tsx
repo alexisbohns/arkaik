@@ -10,8 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  FORMAT_ICONS,
-  PLATFORM_ICONS,
+  SLOT_ICONS,
   STATUS_ICONS,
   STATUS_STYLES,
   STATUS_LABELS,
@@ -72,7 +71,7 @@ export function ShotPreviewDialog({
 
   const isUnfiled = (slot: ShotSlot) => hasFormats && slot.platform === "web" && slot.format === null;
   const labelOf = (slot: ShotSlot) => (isUnfiled(slot) ? UNFILED_SHOT.label : slotLabel(slot, multi));
-  const iconOf = (slot: ShotSlot) => (slot.format === null ? PLATFORM_ICONS[slot.platform] : FORMAT_ICONS[slot.format]);
+  const iconOf = (slot: ShotSlot) => SLOT_ICONS[slotKeyOf(slot)];
   // A step may land on another format of the same platform.
   const stepNoun = slots.some((slot) => slot.format !== null) ? "screenshot" : "platform";
 

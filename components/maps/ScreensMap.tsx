@@ -31,7 +31,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import type { JournalEvent, Node as DataNode } from "@/lib/data/types";
-import { platformLabel, type PlatformId } from "@/lib/config/platforms";
 import { useAcceptanceIntake } from "@/lib/hooks/useAcceptanceIntake";
 import { useDisplayPreferences } from "@/lib/hooks/useDisplayPreferences";
 import { useEdges } from "@/lib/hooks/useEdges";
@@ -57,7 +56,17 @@ import {
   selectionViewport,
   stripTitleRect,
 } from "@/lib/utils/screen-inspector";
-import { buildWall, frameIdsOf, gapCount, resolveLens, stripIdOf, type Wall, type WallLens } from "@/lib/utils/screen-wall";
+import {
+  buildWall,
+  frameIdsOf,
+  gapCount,
+  resolveLens,
+  slotLens,
+  stripIdOf,
+  wallSlotLabel,
+  type Wall,
+  type WallLens,
+} from "@/lib/utils/screen-wall";
 import {
   keepStripViewport,
   layoutWall,
@@ -129,8 +138,6 @@ function WallViewportProbe({
   return null;
 }
 
-const NO_PLATFORMS: readonly PlatformId[] = [];
-
 /**
  * The selection's camera on `layout`, framed for the canvas size the request
  * runs at (`selectionViewport`). With the inspector up: the frame and its chip
@@ -169,16 +176,17 @@ function selectionAnnouncement(title: string): string {
 }
 
 /** The bar's live line: "Showing iOS. 4 gaps." / "Showing side by side, gaps only. 1 gap." */
-function screensAnnouncement(lens: WallLens, gaps: number, gapsOnly: boolean): string {
-  const shown = lens === "side" ? "side by side" : platformLabel(lens);
+function screensAnnouncement(wall: Wall, lens: WallLens, gaps: number, gapsOnly: boolean): string {
+  const shown = lens === "side" ? "side by side" : wallSlotLabel(wall, lens);
   return `Showing ${shown}${gapsOnly ? ", gaps only" : ""}. ${gaps} ${gaps === 1 ? "gap" : "gaps"}.`;
 }
 
 /**
  * The Screens map's controller (docs/spec/maps.md § Built-in Maps): every flow
- * as a strip of its screens, each frame showing what is live on the chosen
- * platform. `SystemMap`'s twin in shape — data hooks, the wall model, the
- * camera and the panel wiring here; drawing in `ScreensCanvas`.
+ * as a strip of its screens, each frame showing what is live in the chosen
+ * slot — a platform, or one format of web. `SystemMap`'s twin in shape — data
+ * hooks, the wall model, the camera and the panel wiring here; drawing in
+ * `ScreensCanvas`.
  *
  * Read-only: nothing on the wall writes. A frame selects itself — the camera
  * frames it, its touch chips fan out under it and the quick inspector shows —
@@ -252,9 +260,9 @@ export function ScreensMap({ projectId, definition }: ScreensMapProps) {
   // answers only for the slot's current shot, by its fingerprint (see aspect-cache).
   const aspects = useSyncExternalStore(subscribeAspects, getAspectSnapshot, getServerAspectSnapshot);
   const aspectOf = useMemo<AspectOf>(
-    () => (viewId, platform) => {
-      const shot = wall.screens.get(viewId)?.cells[platform]?.shot;
-      return shot ? aspectFrom(aspects, viewId, platform, shotKey(shot)) : undefined;
+    () => (viewId, slot) => {
+      const shot = wall.screens.get(viewId)?.cells[slot]?.shot;
+      return shot ? aspectFrom(aspects, viewId, slot, shotKey(shot)) : undefined;
     },
     [aspects, wall],
   );
@@ -620,18 +628,20 @@ export function ScreensMap({ projectId, definition }: ScreensMapProps) {
     [setPreferences],
   );
 
-  // I / W / A over the lens. "all" is side by side: pressing the platform shown
-  // goes side by side, pressing a platform from side by side shows it
-  // (`nextPlatformFilter`'s toggle). Live only where the wall and the bar are:
-  // a key that cannot act must not be registered as live, or it would
+  // I / W / A over the lens, one key per platform: `slotLens` toggles a
+  // platform with one slot against side by side, and steps through web's
+  // formats. Handed `current: "all"`, the hook always answers with the platform
+  // pressed, never with its own toggle. Live only where the wall and the bar
+  // are: a key that cannot act must not be registered as live, or it would
   // silently rewrite the stored lens. Above the loading early return, because
   // hooks run on every render.
-  const lensChoices = wall.platforms.length >= 2 && wall.empty !== "nothing" ? wall.platforms : NO_PLATFORMS;
   usePlatformHotkeys({
-    enabled: lensChoices.length >= 2,
-    available: lensChoices.map((id) => ({ id })),
-    current: lens === "side" ? "all" : lens,
-    onSelect: (next) => handleLensChange(next === "all" ? "side" : next),
+    enabled: wall.slots.length >= 2 && wall.empty !== "nothing",
+    available: wall.platforms.map((id) => ({ id })),
+    current: "all",
+    onSelect: (pressed) => {
+      if (pressed !== "all") handleLensChange(slotLens(wall, lens, pressed));
+    },
   });
 
   const handleNodeUpdate = useCallback(
@@ -800,13 +810,13 @@ export function ScreensMap({ projectId, definition }: ScreensMapProps) {
           )}
           <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex flex-col items-center gap-2 px-3">
             <ScreensBar
-              platforms={wall.platforms}
+              wall={wall}
               lens={lens}
               onLensChange={handleLensChange}
               announcement={
                 selectedScreen
-                  ? `${screensAnnouncement(lens, gaps, gapsOnly)} ${selectionAnnouncement(selectedScreen.title)}`
-                  : screensAnnouncement(lens, gaps, gapsOnly)
+                  ? `${screensAnnouncement(wall, lens, gaps, gapsOnly)} ${selectionAnnouncement(selectedScreen.title)}`
+                  : screensAnnouncement(wall, lens, gaps, gapsOnly)
               }
               gapsOnly={gapsOnly}
               gapCount={gaps}

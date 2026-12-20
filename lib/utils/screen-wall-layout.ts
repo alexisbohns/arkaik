@@ -1,3 +1,4 @@
+import type { ShotSlotKey } from "@arkaik/schema";
 import type { PlatformId } from "@/lib/config/platforms";
 import type { Rect } from "@/lib/utils/journey-layout";
 import type { Wall, WallItem, WallLens } from "@/lib/utils/screen-wall";
@@ -21,7 +22,7 @@ export const CAPTION_H = 36;
 export const FRAME_NODE_H = FRAME_H + CAPTION_GAP + CAPTION_H;
 /** A frame node is never narrower; the box centres in it. */
 export const FRAME_MIN_W = 144;
-/** Width / height before a shot loads, and for ghosts. */
+/** A platform's width / height before a shot loads, and for ghosts. Read through `defaultAspect`. */
 export const DEFAULT_ASPECT: Record<PlatformId, number> = { web: 1.6, ios: 0.4615, android: 0.45 };
 /** Clamp on measured aspects. */
 export const ASPECT_MIN = 0.3;
@@ -47,9 +48,9 @@ export const STRIP_GAP = 72;
 /** Only "Not in a flow" wraps. */
 export const LOOSE_PER_ROW = 8;
 export const ROW_GAP = 40;
-/** Between platform rows in a side-by-side frame. */
+/** Between slot rows in a side-by-side frame. */
 export const SIDE_ROW_GAP = 6;
-/** Platform tag column, state word column. */
+/** Slot tag column, state word column. */
 export const SIDE_TAG_W = 28;
 export const SIDE_WORD_W = 72;
 /** Touch chips. */
@@ -85,35 +86,42 @@ export interface WallLayout {
 }
 
 /** Measured width / height of a loaded shot, or undefined. */
-export type AspectOf = (viewId: string, platform: PlatformId) => number | undefined;
+export type AspectOf = (viewId: string, slot: ShotSlotKey) => number | undefined;
+
+/** A slot's width / height before its shot loads: a mobile web shot is phone-shaped, a desktop one as wide as web. */
+export function defaultAspect(slot: ShotSlotKey): number {
+  if (slot === "web:mobile") return DEFAULT_ASPECT.ios;
+  if (slot === "web:desktop") return DEFAULT_ASPECT.web;
+  return DEFAULT_ASPECT[slot];
+}
 
 export function clampAspect(aspect: number): number {
   return Math.min(ASPECT_MAX, Math.max(ASPECT_MIN, aspect));
 }
 
-/** The aspect a mini or a box is drawn at: the measured one while the cell shows a shot, else the platform default. */
-function aspectFor(wall: Wall, viewId: string, platform: PlatformId, aspectOf: AspectOf): number {
-  const cell = wall.screens.get(viewId)?.cells[platform];
+/** The aspect a mini or a box is drawn at: the measured one while the cell shows a shot, else the slot's default. */
+function aspectFor(wall: Wall, viewId: string, slot: ShotSlotKey, aspectOf: AspectOf): number {
+  const cell = wall.screens.get(viewId)?.cells[slot];
   if (cell?.shot && cell.state !== "absent") {
-    const measured = aspectOf(viewId, platform);
+    const measured = aspectOf(viewId, slot);
     if (measured !== undefined && Number.isFinite(measured) && measured > 0) return clampAspect(measured);
   }
-  return DEFAULT_ASPECT[platform];
+  return defaultAspect(slot);
 }
 
-/** Side-by-side geometry of one frame, n = wall.platforms.length (spec § Layout). */
+/** Side-by-side geometry of one frame, n = wall.slots.length (spec § Layout). */
 export function sideGeometry(
   wall: Wall,
   viewId: string,
   aspectOf: AspectOf,
-): { rowHeight: number; miniWidths: Partial<Record<PlatformId, number>>; shotWidth: number } {
-  const n = Math.max(1, wall.platforms.length);
+): { rowHeight: number; miniWidths: Partial<Record<ShotSlotKey, number>>; shotWidth: number } {
+  const n = Math.max(1, wall.slots.length);
   const rowHeight = (FRAME_H - (n - 1) * SIDE_ROW_GAP) / n;
-  const miniWidths: Partial<Record<PlatformId, number>> = {};
+  const miniWidths: Partial<Record<ShotSlotKey, number>> = {};
   let widest = 0;
-  for (const platform of wall.platforms) {
-    const width = Math.round(rowHeight * aspectFor(wall, viewId, platform, aspectOf));
-    miniWidths[platform] = width;
+  for (const slot of wall.slots) {
+    const width = Math.round(rowHeight * aspectFor(wall, viewId, slot, aspectOf));
+    miniWidths[slot] = width;
     widest = Math.max(widest, width);
   }
   return { rowHeight, miniWidths, shotWidth: SIDE_TAG_W + SIDE_TAG_GAP + widest + SIDE_WORD_GAP + SIDE_WORD_W };

@@ -11,13 +11,16 @@
  * one and that loader throws by name until its table learns it.
  */
 
-import { platformLabel, type PlatformId } from "@/lib/config/platforms";
+import { parseSlotKey, type ShotSlotKey } from "@arkaik/schema";
 import { STATUSES, type StatusId } from "@/lib/config/statuses";
 import { formatShotDate } from "@/lib/utils/screenshot-ops";
 import {
   cellWord,
+  countScreen,
   frameIdsOf,
+  slotKeyLabel,
   stripIdOf,
+  wallSlotLabel,
   type PlatformCell,
   type ShotState,
   type Wall,
@@ -38,10 +41,11 @@ import {
 /** How a row reads at a glance: a current live shot, a gap to fix, or nothing to act on. */
 export type InspectorTone = "live" | "gap" | "quiet";
 
-/** One platform's line in the inspector. Every string is ready to render; null means "leave the line out". */
+/** One slot's line in the inspector: a platform, or one format of web. Every string is ready to render; null means "leave the line out". */
 export interface InspectorRow {
-  platform: PlatformId;
-  platformLabel: string;
+  slot: ShotSlotKey;
+  /** "iOS"; "Mobile", or "Web mobile" with other platforms in scope. */
+  slotLabel: string;
   state: ShotState;
   /** The side-by-side word (`cellWord`): "Live", "Stale", "No shot", "Unset", "Absent" or a status label. */
   word: string;
@@ -107,32 +111,64 @@ export function proofLine(cell: PlatformCell): string | null {
 }
 
 /**
- * One row per platform of the wall's menu, in `wall.platforms` order; a
- * platform with no cell is left out. An absent row carries its word only: no
+ * One row per slot of the wall's menu, in `wall.slots` order; a slot with no
+ * cell is left out. An absent row carries its word only: no
  * status, no shot, and (by the model) no stale reason or proof.
  */
 export function inspectorRows(wall: Wall, screen: WallScreen): InspectorRow[] {
   const rows: InspectorRow[] = [];
-  for (const platform of wall.platforms) {
-    const cell = screen.cells[platform];
+  for (const slot of wall.slots) {
+    const cell = screen.cells[slot];
     if (!cell) continue;
     const word = cellWord(cell);
     const label = cell.status ? statusLabel(cell.status) : null;
     rows.push({
-      platform,
-      platformLabel: platformLabel(platform),
+      slot,
+      slotLabel: wallSlotLabel(wall, slot),
       state: cell.state,
       word,
       tone: TONES[cell.state],
       status: cell.state !== "absent" && label !== null && label !== word ? label : null,
-      // A platform the view is not on has nothing to say about a shot its
-      // slot may still hold from before: the word ("Absent") is the whole row.
+      // A slot the view does not keep has nothing to say about a shot it
+      // may still hold from before: the word ("Absent") is the whole row.
       shot: cell.state === "absent" ? null : shotLine(cell),
       stale: staleLine(cell),
       proof: proofLine(cell),
     });
   }
   return rows;
+}
+
+/** How an absent cell reads: its platform may be one the view is on, when only the format is missing. */
+export function absentPhrase(slot: ShotSlotKey): string {
+  return (parseSlotKey(slot)?.format ?? null) === null ? "not on this platform" : "not kept in this format";
+}
+
+function spokenWord(slot: ShotSlotKey, cell: PlatformCell | undefined): string {
+  if (!cell) return absentPhrase(slot);
+  switch (cell.state) {
+    case "absent":
+      return absentPhrase(slot);
+    case "live-current":
+      return "live";
+    case "live-stale":
+      return "stale";
+    case "live-no-shot":
+      return "live, no shot yet";
+    case "not-live":
+      return cell.status === null ? "no status" : cellWord(cell).toLowerCase();
+  }
+}
+
+/** One side-by-side row as the frame's accessible name reads it: "Desktop: live, no shot yet." */
+export function spokenRow(slot: ShotSlotKey, cell: PlatformCell | undefined, multiPlatform: boolean): string {
+  return `${slotKeyLabel(slot, multiPlatform)}: ${spokenWord(slot, cell)}.`;
+}
+
+/** A side-by-side frame's caption, in the strip header's grammar: "2/3 live · 1 stale". Live counts platforms, shots count slots (`countScreen`). */
+export function screenStateLine(screen: WallScreen, slots: readonly ShotSlotKey[]): string {
+  const { on, live, stale, noShot } = countScreen(screen, slots);
+  return `${live.length}/${on.length} live` + (stale > 0 ? ` · ${stale} stale` : "") + (noShot > 0 ? ` · ${noShot} without a shot` : "");
 }
 
 export interface StripLink {

@@ -705,6 +705,28 @@ export function lensSlots(wall: Wall, lens: WallLens): ShotSlotKey[] {
   return lens === "side" ? [...wall.slots] : [lens];
 }
 
+/** Whether the wall shows web by format: any slot is one. */
+export function wallHasFormats(wall: Wall): boolean {
+  return wall.slots.some((key) => (parseSlotKey(key)?.format ?? null) !== null);
+}
+
+/** What to call a slot of this wall on screen (`slotLabel`). For display only: slots are told apart by key. */
+export function wallSlotLabel(wall: Pick<Wall, "platforms">, key: ShotSlotKey): string {
+  return slotKeyLabel(key, wall.platforms.length > 1);
+}
+
+/** `slotLabel` by key. */
+export function slotKeyLabel(key: ShotSlotKey, multiPlatform: boolean): string {
+  const slot = parseSlotKey(key);
+  return slot === null ? key : slotLabel(slot, multiPlatform);
+}
+
+/** Gaps only on a lens with nothing to fix: "No gaps on iOS", "No gaps on Mobile"; side by side, the whole wall. */
+export function noGapsLine(wall: Wall, lens: WallLens): string {
+  if (lens !== "side") return `No gaps on ${wallSlotLabel(wall, lens)}`;
+  return wallHasFormats(wall) ? "No gaps on any screen" : "No gaps on any platform";
+}
+
 /** A gap: live with a stale shot, or live with no shot. */
 export function isGapCell(cell: PlatformCell): boolean {
   return cell.state === "live-stale" || cell.state === "live-no-shot";
@@ -741,29 +763,49 @@ function lensPlatformsOf(wall: Wall, lens: WallLens): PlatformId[] {
   return platforms;
 }
 
+/** One view's tally over some slots. */
+export interface ScreenCounts {
+  /** The platforms the view is on, and those it is live on: once each, however many of their slots are given. */
+  on: PlatformId[];
+  live: PlatformId[];
+  /** Slots: a stale shot or a missing one is the slot's own. */
+  stale: number;
+  noShot: number;
+}
+
+/**
+ * One view's part of a strip's counts. Status is the platform's, so a view is
+ * on (and live) once per platform; shots are the slot's, so every slot's stale
+ * or missing shot counts. An absent cell counts for nothing.
+ */
+export function countScreen(screen: WallScreen, slots: readonly ShotSlotKey[]): ScreenCounts {
+  const counts: ScreenCounts = { on: [], live: [], stale: 0, noShot: 0 };
+  for (const slot of slots) {
+    const cell = screen.cells[slot];
+    if (cell === undefined || cell.state === "absent") continue;
+    if (!counts.on.includes(cell.platform)) counts.on.push(cell.platform);
+    if (cell.state === "not-live") continue;
+    if (!counts.live.includes(cell.platform)) counts.live.push(cell.platform);
+    if (cell.state === "live-stale") counts.stale += 1;
+    if (cell.state === "live-no-shot") counts.noShot += 1;
+  }
+  return counts;
+}
+
 export function countStrip(wall: Wall, strip: WallStrip, lens: WallLens): StripCounts {
   const counts: StripCounts = { views: strip.viewIds.length, perPlatform: {}, stale: 0, noShot: 0 };
   const slots = lensSlots(wall, lens);
-  for (const platform of lensPlatformsOf(wall, lens)) {
-    const tally = { on: 0, live: 0 };
-    for (const viewId of strip.viewIds) {
-      const screen = wall.screens.get(viewId);
-      // Status is the platform's, so a view is on (and live) once per platform, however many of its slots show.
-      const cells = slots.flatMap((slot) => {
-        const cell = screen?.cells[slot];
-        return cell !== undefined && cell.platform === platform && cell.state !== "absent" ? [cell] : [];
-      });
-      if (cells.length === 0) continue;
-      tally.on += 1;
-      if (cells.every((cell) => cell.state === "not-live")) continue;
-      tally.live += 1;
-      for (const cell of cells) {
-        if (cell.state === "live-stale") counts.stale += 1;
-        if (cell.state === "live-no-shot") counts.noShot += 1;
-      }
-    }
-    counts.perPlatform[platform] = tally;
+  const tallies = new Map(lensPlatformsOf(wall, lens).map((platform) => [platform, { on: 0, live: 0 }]));
+  for (const viewId of strip.viewIds) {
+    const screen = wall.screens.get(viewId);
+    if (!screen) continue;
+    const { on, live, stale, noShot } = countScreen(screen, slots);
+    for (const platform of on) tallies.get(platform)!.on += 1;
+    for (const platform of live) tallies.get(platform)!.live += 1;
+    counts.stale += stale;
+    counts.noShot += noShot;
   }
+  for (const [platform, tally] of tallies) counts.perPlatform[platform] = tally;
   return counts;
 }
 

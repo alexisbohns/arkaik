@@ -13,7 +13,7 @@ import type {
   WallMarkerData,
   WallSelection,
 } from "@/components/graph/nodes/wall-node-data";
-import type { PlatformId } from "@/lib/config/platforms";
+import type { ShotSlotKey } from "@arkaik/schema";
 import type { StatusId } from "@/lib/config/statuses";
 import { getRollupDisplayStatus, type PlatformStatusCounts } from "@/lib/utils/platform-status";
 import type { ProductScope } from "@/lib/utils/product-scope";
@@ -21,7 +21,7 @@ import { frameBoxOf, frameDimmed, planChips } from "@/lib/utils/screen-inspector
 import {
   isGapCell,
   isGapFrame,
-  lensPlatforms,
+  lensSlots,
   stripCountsLine,
   type Wall,
   type WallItem,
@@ -59,9 +59,9 @@ export interface ScreensCanvasProps {
 /** Every wall node is inert to React Flow: focus and activation live on the element inside. */
 const INERT = { draggable: false, connectable: false, selectable: false, focusable: false } as const;
 
-const NO_ROWS: readonly PlatformId[] = [];
+const NO_ROWS: readonly ShotSlotKey[] = [];
 
-/** Gaps only: the views whose frames stay lit — live on a lens platform with a stale shot or none. */
+/** Gaps only: the views whose frames stay lit — live, with a stale shot or none in a lens slot. */
 function keptViews(wall: Wall, lens: WallLens): ReadonlySet<string> {
   const kept = new Set<string>();
   for (const viewId of wall.screens.keys()) {
@@ -71,29 +71,30 @@ function keptViews(wall: Wall, lens: WallLens): ReadonlySet<string> {
 }
 
 /** Inside a lit side-by-side frame, the rows that are not gaps themselves (drawn at 35%). */
-function fadedRows(wall: Wall, viewId: string, lens: WallLens): readonly PlatformId[] {
+function fadedRows(wall: Wall, viewId: string, lens: WallLens): readonly ShotSlotKey[] {
   if (lens !== "side") return NO_ROWS;
   const screen = wall.screens.get(viewId);
   if (!screen) return NO_ROWS;
-  return lensPlatforms(wall, lens).filter((platform) => {
-    const cell = screen.cells[platform];
+  return lensSlots(wall, lens).filter((slot) => {
+    const cell = screen.cells[slot];
     return cell === undefined || !isGapCell(cell);
   });
 }
 
 /**
- * The frame's Minimap fill: the lens platform's status; side by side, the
- * status `getRollupDisplayStatus` would report over the frame's rows.
+ * The frame's Minimap fill: the status of the lens slot's platform; side by
+ * side, the status `getRollupDisplayStatus` would report over the frame's
+ * platforms, each counted once however many slots it has.
  */
-function frameStatus(screen: WallScreen, lens: WallLens, platforms: readonly PlatformId[]): StatusId | undefined {
+function frameStatus(screen: WallScreen, lens: WallLens, slots: readonly ShotSlotKey[]): StatusId | undefined {
   if (lens !== "side") return screen.cells[lens]?.status ?? undefined;
   const counts: PlatformStatusCounts = {};
   let fallback: StatusId | undefined;
-  for (const platform of platforms) {
-    const status = screen.cells[platform]?.status;
-    if (!status) continue;
-    counts[platform] = { [status]: 1 };
-    fallback ??= status;
+  for (const slot of slots) {
+    const cell = screen.cells[slot];
+    if (!cell?.status) continue;
+    counts[cell.platform] = { [cell.status]: 1 };
+    fallback ??= cell.status;
   }
   return fallback === undefined ? undefined : getRollupDisplayStatus({ counts, totals: {} }, fallback);
 }
@@ -272,10 +273,11 @@ export function ScreensCanvas({
           stripTitle: strip.title,
           screen,
           lens,
-          platforms: wall.platforms,
+          slots: wall.slots,
+          multiPlatform: wall.platforms.length > 1,
           shotWidth: box.shotWidth ?? box.width,
           armContext: previous?.kind === "arm" ? `in ${previous.arm} of ${previous.label}` : null,
-          status: frameStatus(screen, lens, wall.platforms),
+          status: frameStatus(screen, lens, wall.slots),
           onActivate: onFrameActivate,
           onAspect,
           dimmed: frameDimmed(kept, item.viewId, item.id, null),

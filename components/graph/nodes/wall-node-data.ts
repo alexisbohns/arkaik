@@ -1,4 +1,4 @@
-import type { PlatformId } from "@/lib/config/platforms";
+import type { ShotSlotKey } from "@arkaik/schema";
 import type { StatusId } from "@/lib/config/statuses";
 import type { WallLens, WallScreen, WallTouch } from "@/lib/utils/screen-wall";
 
@@ -13,7 +13,7 @@ import type { WallLens, WallScreen, WallTouch } from "@/lib/utils/screen-wall";
  */
 
 /** A loaded shot's measured width / height, reported for the slot's current shot: `value` is its fingerprint (aspect-cache `shotKey`), never the shot itself. */
-export type AspectReport = (viewId: string, platform: PlatformId, value: string, ratio: number) => void;
+export type AspectReport = (viewId: string, slot: ShotSlotKey, value: string, ratio: number) => void;
 
 /** The selected frame (part 4): the frame, the view it shows, and the strip it sits in. */
 export interface WallSelection {
@@ -30,20 +30,22 @@ export type WallFrameData = {
   /** The view's states, shared by every frame that shows it. */
   screen: WallScreen;
   lens: WallLens;
-  /** `wall.platforms`: the scope's menu, in `PLATFORMS` order. */
-  platforms: readonly PlatformId[];
+  /** `wall.slots`: the side-by-side rows, in order. */
+  slots: readonly ShotSlotKey[];
+  /** `wall.platforms.length > 1`: whether a format's label names its platform ("Web mobile"). */
+  multiPlatform: boolean;
   /** `WallBox.shotWidth`: the shot box, centred in the node. */
   shotWidth: number;
   /** "in Yes of Has a streak?" when the frame is the first item of an arm, else null. */
   armContext: string | null;
-  /** The Minimap's fill: the lens platform's status (side by side: the highest in `getRollupDisplayStatus` order). */
+  /** The Minimap's fill: the status of the lens slot's platform (side by side: the highest in `getRollupDisplayStatus` order). */
   status?: StatusId;
   onActivate: (frameId: string, viewId: string, stripId: string) => void;
   onAspect: AspectReport;
   /** Gaps only, and this frame shows no gap under the lens and is not the selected frame: drawn at 15% and greyscale, still clickable. */
   dimmed: boolean;
   /** Gaps only, side by side, and this frame is a gap: its rows that are not gaps, drawn at 35%. Empty otherwise. */
-  dimmedRows: readonly PlatformId[];
+  dimmedRows: readonly ShotSlotKey[];
   /** This frame is the selection: the ring and `aria-current`; the touch chips hang off it. */
   selected: boolean;
   /** An arrow key on the focused frame; the controller picks the neighbour and moves focus there. */

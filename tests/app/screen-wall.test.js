@@ -1046,6 +1046,50 @@ const EQUIV_EXPECTED = {
     geometry.shotWidth === L.SIDE_TAG_W + L.SIDE_TAG_GAP + widest + L.SIDE_WORD_GAP + L.SIDE_WORD_W, show(geometry));
 }
 
+// --- Layout by slot (spec 2026-12-20 § 5) ------------------------------------
+
+{
+  const L = wallModule;
+  const none = () => undefined;
+  check("defaultAspect: mobile web takes the iOS shape, desktop web the web one, a platform its own",
+    L.defaultAspect("web:mobile") === L.DEFAULT_ASPECT.ios && L.defaultAspect("web:desktop") === L.DEFAULT_ASPECT.web &&
+      ["web", "ios", "android"].every((slot) => L.defaultAspect(slot) === L.DEFAULT_ASPECT[slot]));
+
+  const nodes = [
+    flow("F-game", "Game", [V("V-both")], "game"),
+    view("V-both", "Both", {
+      platforms: ["web", "ios"],
+      metadata: { product: "game", ...fmtShots({ mobile: "https://x/m.png", desktop: "https://x/d.png" }, { mobile: mobileMeta(T1), desktop: mobileMeta(T1) }) },
+    }),
+  ];
+  const mixed = wallOf({ nodes, products: [GAME], productId: "game", root: null });
+  const widthOn = (lens, aspectOf = none) => L.layoutWall(mixed, lens, aspectOf).boxes.find((box) => box.kind === "frame").shotWidth;
+  check("an unmeasured mobile frame is as wide as an unmeasured iOS one; desktop as wide as web always was",
+    widthOn("web:mobile") === widthOn("ios") && widthOn("web:desktop") === 448, show([widthOn("web:mobile"), widthOn("ios"), widthOn("web:desktop")]));
+  const mobileOnly = (_viewId, slot) => (slot === "web:mobile" ? 0.6 : undefined);
+  check("a measured mobile shot sizes its own frame and no other slot's",
+    widthOn("web:mobile", mobileOnly) === 168 && widthOn("web:desktop", mobileOnly) === 448, show([widthOn("web:mobile", mobileOnly), widthOn("web:desktop", mobileOnly)]));
+  // 3 rows: (280 − 12) / 3 = 89.33; × 0.6 = 54, × 1.6 = 143, × 0.4615 = 41.
+  const side = L.sideGeometry(mixed, "V-both", mobileOnly);
+  check("side by side: one row per slot, each mini at its slot's aspect",
+    side.rowHeight === 268 / 3 && same(side.miniWidths, { "web:mobile": 54, "web:desktop": 143, ios: 41 }), show(side));
+
+  const webOnly = wallOf({ nodes: SLOT_NODES, events: SLOT_EVENTS, products: [JEU], productId: null, root: null });
+  const plain = wallOf({ nodes: COUNT_NODES, products: PRODUCTS, productId: "app" });
+  check("wallHasFormats: only when a slot is a format", L.wallHasFormats(mixed) && L.wallHasFormats(webOnly) && !L.wallHasFormats(plain));
+  check("noGapsLine: a lone slot by its label; side by side by what is in view",
+    L.noGapsLine(webOnly, "web:mobile") === "No gaps on Mobile" && L.noGapsLine(mixed, "web:mobile") === "No gaps on Web mobile" &&
+      L.noGapsLine(webOnly, "side") === "No gaps on any screen" && L.noGapsLine(plain, "side") === "No gaps on any platform" &&
+      L.noGapsLine(plain, "ios") === "No gaps on iOS");
+
+  const tally = (wall, viewId, lens = "side") => L.countScreen(wall.screens.get(viewId), L.lensSlots(wall, lens));
+  check("countScreen: on and live per platform, stale and no shot per slot",
+    same(tally(webOnly, "V-live"), { on: ["web"], live: ["web"], stale: 0, noShot: 1 }) &&
+      same(tally(webOnly, "V-merge"), { on: ["web"], live: ["web"], stale: 1, noShot: 0 }) &&
+      same(tally(webOnly, "V-live", "web:mobile"), { on: ["web"], live: ["web"], stale: 0, noShot: 0 }),
+    show([tally(webOnly, "V-live"), tally(webOnly, "V-merge")]));
+}
+
 // --- The opening camera (review S5) ----------------------------------------
 
 {
@@ -1327,5 +1371,17 @@ const EQUIV_EXPECTED = {
   cache.reportShotFailure("V-broken", "web", urlKey);
   check("reportShotFailure: a repeat tells nobody", told === 1, told);
   stop();
+
+  // Two formats of web are two slots: the same file in both still measures and fails on its own.
+  cache.reportAspect("V-a", "web:mobile", urlKey, 0.46);
+  flushFrames();
+  const slotAspects = cache.getAspectSnapshot();
+  check("aspects are the slot's: a mobile ratio leaves the desktop slot unmeasured, even for the same shot key",
+    cache.aspectFrom(slotAspects, "V-a", "web:mobile", urlKey) === 0.46 &&
+      cache.aspectFrom(slotAspects, "V-a", "web:desktop", urlKey) === undefined &&
+      cache.aspectFrom(slotAspects, "V-a", "web", urlKey) === undefined);
+  cache.reportShotFailure("V-a", "web:mobile", urlKey);
+  check("failures are the slot's: a mobile failure does not mark the desktop slot",
+    cache.hasShotFailed("V-a", "web:mobile", urlKey) && !cache.hasShotFailed("V-a", "web:desktop", urlKey) && !cache.hasShotFailed("V-a", "web", urlKey));
   delete global.window;
 }

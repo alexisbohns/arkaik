@@ -1,5 +1,5 @@
 import type { StatusId } from "@/lib/config/statuses";
-import type { FormatId } from "@arkaik/schema";
+import type { FormatId, ShotSlotKey } from "@arkaik/schema";
 import type { PlatformId } from "@/lib/config/platforms";
 import type { SpeciesId } from "@/lib/config/species";
 import type { RefType } from "@/lib/data/types";
@@ -64,6 +64,13 @@ export const PLATFORM_ICONS: Record<PlatformId, LucideIcon> = {
 export const FORMAT_ICONS: Record<FormatId, LucideIcon> = {
   mobile:  Smartphone,
   desktop: Monitor,
+};
+
+/** A screenshot slot's glyph: its platform's, or its format's. */
+export const SLOT_ICONS: Record<ShotSlotKey, LucideIcon> = {
+  ...PLATFORM_ICONS,
+  "web:mobile": FORMAT_ICONS.mobile,
+  "web:desktop": FORMAT_ICONS.desktop,
 };
 
 /**
