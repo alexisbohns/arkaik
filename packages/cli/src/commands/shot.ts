@@ -1,9 +1,11 @@
 /**
- * `arkaik shot [--manifest <file>] [--commit <sha>] [--order <n>] [--remote <url>] [--bundle <path>] [--dry-run] [node_id platform value]`
+ * `arkaik shot [--manifest <file>] [--commit <sha>] [--order <n>] [--remote <url>] [--bundle <path>] [--dry-run] [--format <id>] [node_id platform value]`
  *
  * Record screenshots (spec 2026-11-01). Entries come from `--manifest`, a
- * JSON array of `{ node_id, platform, url | file, detail? }`, and/or one positional
- * triple. Two modes, chosen by the repo:
+ * JSON array of `{ node_id, platform, format?, url | file, detail? }`, and/or one
+ * positional triple. A `format` (mobile, desktop) picks one screen format of
+ * `web`; a manifest entry carries its own, and `--format` is the positional
+ * triple's. Two modes, chosen by the repo:
  *
  *  - **hosted** (docs/arkaik/arkaik.json present): post the entries to
  *    `POST /api/graph/projects/{id}/screenshots` (scope `screenshot:append`),
@@ -27,14 +29,17 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import {
+  FORMAT_IDS,
   MAX_SCREENSHOT_UPLOAD_BYTES,
   PLATFORM_IDS,
   applyOps,
   sniffScreenshotImage,
+  isFormatId,
   isPlatformId,
   serializeBundle,
   toJournalEvents,
   type Edge,
+  type FormatId,
   type MutationOp,
   type Node,
   type PlatformId,
@@ -50,24 +55,26 @@ const ACTOR = "arkaik-cli";
 /** The door's per-request cap (lib/services/graph/screenshots.ts MAX_ENTRIES). */
 const MAX_ENTRIES_PER_REQUEST = 100;
 /** The flags `shot` understands; any other `--…` argument (including `--flag=value`) is refused. */
-const KNOWN_FLAGS = new Set(["--manifest", "--commit", "--order", "--remote", "--bundle", "--dry-run", "--help"]);
+const KNOWN_FLAGS = new Set(["--manifest", "--commit", "--order", "--remote", "--bundle", "--dry-run", "--format", "--help"]);
 /** Of those, the ones that consume the next argument. */
-const VALUED_FLAGS = new Set(["--manifest", "--commit", "--order", "--remote", "--bundle"]);
+const VALUED_FLAGS = new Set(["--manifest", "--commit", "--order", "--remote", "--bundle", "--format"]);
 
 const USAGE = `arkaik shot — record screenshots for views and acceptances
 
 Usage:
   arkaik shot --manifest <file> --commit <sha> --order <n> [options]
-  arkaik shot <node_id> <platform> <value> [--commit <sha> --order <n>]
+  arkaik shot <node_id> <platform> <value> [--format <id>] [--commit <sha> --order <n>]
 
 Options:
-  --manifest <file>   JSON array of { node_id, platform, url | file, detail? }. Hosted only:
+  --manifest <file>   JSON array of { node_id, platform, format?, url | file, detail? }. Hosted only:
                       a file (relative to the manifest) is uploaded to the project's private
                       storage first, and so is a positional value naming a local file.
   --commit <sha>      The commit the shots were rendered from. Required when hosted.
   --order <n>         The commit's height on the default branch (git rev-list --count). Required with --commit.
   --remote <url>      Hosted only: the instance origin. Default: $ARKAIK_URL, else the link file's remote, else ${DEFAULT_BASE_URL}
   --bundle <path>     Kommit only: the bundle to write (default: ${DEFAULT_BUNDLE_PATH}).
+  --format <id>       The screen format of a web shot (${FORMAT_IDS.join(", ")}). Applies to the positional
+                      shot; a manifest entry carries its own "format". Without one, the plain web slot.
   --dry-run           Show what would be recorded and exit 0.
   -h, --help          Show this help.
 
@@ -93,6 +100,8 @@ export interface RunShotResult {
 interface ManifestEntry {
   node_id: string;
   platform: PlatformId;
+  /** One screen format of `web`; absent is the plain platform slot. */
+  format?: FormatId;
   /** The slot value, or — for a `file` entry — the uploaded asset's URL once runHosted has uploaded it. */
   url: string;
   /** Hosted only: an absolute path to upload before recording. */
@@ -102,11 +111,16 @@ interface ManifestEntry {
 
 interface DoorResponse {
   version?: string;
-  applied?: Array<{ node_id: string; platform: string; url: string }>;
-  skipped?: Array<{ index: number; node_id: string; platform: string; reason: string }>;
-  refusals?: Array<{ index: number; node_id: string; platform: string; reason: string; detail?: string }>;
+  applied?: Array<{ node_id: string; platform: string; format?: string; url: string }>;
+  skipped?: Array<{ index: number; node_id: string; platform: string; format?: string; reason: string }>;
+  refusals?: Array<{ index: number; node_id: string; platform: string; format?: string; reason: string; detail?: string }>;
   error?: string;
   message?: string;
+}
+
+/** `V-home@web`, or `V-home@web:mobile` for one format: how a slot reads in a message. */
+function slotLabel(e: { node_id: string; platform: string; format?: string }): string {
+  return `${e.node_id}@${e.platform}${e.format !== undefined ? `:${e.format}` : ""}`;
 }
 
 /** The URI scheme of a value (`https:`, `data:`, `http:`, …), or undefined for a bare path. */
@@ -127,13 +141,15 @@ function readManifest(file: string): ManifestEntry[] | { error: string } {
   } catch (e) {
     return { error: `Could not read ${file}: ${(e as Error).message}` };
   }
-  if (!Array.isArray(parsed)) return { error: `${file} must be a JSON array of { node_id, platform, url | file, detail? }` };
+  if (!Array.isArray(parsed)) return { error: `${file} must be a JSON array of { node_id, platform, format?, url | file, detail? }` };
   const entries: ManifestEntry[] = [];
   for (const [i, raw] of parsed.entries()) {
     if (typeof raw !== "object" || raw === null) return { error: `${file}[${i}] must be an object` };
     const r = raw as Record<string, unknown>;
     if (typeof r.node_id !== "string" || r.node_id === "") return { error: `${file}[${i}].node_id must be a non-empty string` };
     if (typeof r.platform !== "string" || !isPlatformId(r.platform)) return { error: `${file}[${i}].platform must be one of: ${PLATFORM_IDS.join(", ")}` };
+    if (r.format !== undefined && !isFormatId(r.format)) return { error: `${file}[${i}].format must be one of: ${FORMAT_IDS.join(", ")}` };
+    const format = r.format !== undefined ? { format: r.format } : {};
     const hasUrl = r.url !== undefined;
     const hasFile = r.file !== undefined;
     if (hasUrl === hasFile) return { error: `${file}[${i}] needs exactly one of url or file` };
@@ -143,8 +159,8 @@ function readManifest(file: string): ManifestEntry[] | { error: string } {
     const detail = typeof r.detail === "string" && r.detail !== "" ? { detail: r.detail } : {};
     entries.push(
       hasFile
-        ? { node_id: r.node_id, platform: r.platform, url: "", file: resolve(dirname(file), r.file as string), ...detail }
-        : { node_id: r.node_id, platform: r.platform, url: r.url as string, ...detail },
+        ? { node_id: r.node_id, platform: r.platform, ...format, url: "", file: resolve(dirname(file), r.file as string), ...detail }
+        : { node_id: r.node_id, platform: r.platform, ...format, url: r.url as string, ...detail },
     );
   }
   return entries;
@@ -190,6 +206,20 @@ export async function runShot(argv: string[], options: RunShotOptions = {}): Pro
   const commit = flagValue(argv, "--commit");
   const orderArg = flagValue(argv, "--order");
   const dryRun = argv.includes("--dry-run");
+  const formatArg = flagValue(argv, "--format");
+  // A trailing `--format` would otherwise vanish and record the plain slot.
+  if (argv.includes("--format") && formatArg === undefined) {
+    errorLog(`--format needs a value: one of ${FORMAT_IDS.join(", ")}.`);
+    return { ok: false };
+  }
+  if (formatArg !== undefined && positional.length !== 3) {
+    errorLog("--format applies to the positional <node_id> <platform> <value> shot; put \"format\" on a manifest entry instead.");
+    return { ok: false };
+  }
+  if (formatArg !== undefined && !isFormatId(formatArg)) {
+    errorLog(`"${formatArg}" is not a screen format. Expected one of: ${FORMAT_IDS.join(", ")}.`);
+    return { ok: false };
+  }
   let order: number | undefined;
   if (orderArg !== undefined) {
     order = Number(orderArg);
@@ -219,7 +249,7 @@ export async function runShot(argv: string[], options: RunShotOptions = {}): Pro
       errorLog(`"${platform}" is not a platform. Expected one of: ${PLATFORM_IDS.join(", ")}.`);
       return { ok: false };
     }
-    entries.push({ node_id, platform, url });
+    entries.push({ node_id, platform, ...(formatArg !== undefined ? { format: formatArg } : {}), url });
   }
   if (entries.length === 0) {
     errorLog("Nothing to record: pass --manifest <file> or <node_id> <platform> <value>.");
@@ -287,7 +317,7 @@ async function runHosted(input: HostedInput): Promise<RunShotResult> {
     if (e.file === undefined || fileBytes.has(e.file)) continue;
     const problem = checkUploadFile(e.file);
     if (typeof problem === "string") {
-      errorLog(`${e.node_id}@${e.platform}: ${problem}`);
+      errorLog(`${slotLabel(e)}: ${problem}`);
       return { ok: false };
     }
     fileBytes.set(e.file, problem);
@@ -295,7 +325,7 @@ async function runHosted(input: HostedInput): Promise<RunShotResult> {
 
   if (dryRun) {
     log(`Would record ${entries.length} screenshot(s) on ${projectId} (${baseUrl}) from ${commit} (order ${order}):`);
-    for (const e of entries) log(`  ${e.node_id}@${e.platform} ← ${e.file !== undefined ? `upload ${e.file}` : e.url}`);
+    for (const e of entries) log(`  ${slotLabel(e)} ← ${e.file !== undefined ? `upload ${e.file}` : e.url}`);
     return { ok: true };
   }
 
@@ -308,7 +338,7 @@ async function runHosted(input: HostedInput): Promise<RunShotResult> {
   const uploaded = await uploadFiles({ entries, fileBytes, baseUrl, projectId, token, doFetch, log, errorLog });
   if (!uploaded) return { ok: false };
 
-  const doorEntries = entries.map((e) => ({ node_id: e.node_id, platform: e.platform, url: e.url, commit, order, ...(e.detail !== undefined ? { detail: e.detail } : {}) }));
+  const doorEntries = entries.map((e) => ({ node_id: e.node_id, platform: e.platform, ...(e.format !== undefined ? { format: e.format } : {}), url: e.url, commit, order, ...(e.detail !== undefined ? { detail: e.detail } : {}) }));
 
   for (let start = 0; start < doorEntries.length; start += MAX_ENTRIES_PER_REQUEST) {
     const chunk = doorEntries.slice(start, start + MAX_ENTRIES_PER_REQUEST);
@@ -328,7 +358,7 @@ async function runHosted(input: HostedInput): Promise<RunShotResult> {
     if (res.status === 422 && Array.isArray(body.refusals)) {
       for (const r of body.refusals) {
         const e = chunk[r.index];
-        errorLog(`refused: ${e?.node_id ?? r.node_id}@${e?.platform ?? r.platform} — ${r.reason}${r.detail ? ` (${r.detail})` : ""}`);
+        errorLog(`refused: ${slotLabel(e ?? r)} — ${r.reason}${r.detail ? ` (${r.detail})` : ""}`);
       }
       // Each request is atomic, but earlier chunks have already landed; a re-run skips those as `unchanged`.
       errorLog(start > 0
@@ -340,8 +370,8 @@ async function runHosted(input: HostedInput): Promise<RunShotResult> {
       errorLog(describeFailure(res.status, baseUrl, body));
       return { ok: false };
     }
-    for (const a of body.applied ?? []) log(`recorded: ${a.node_id}@${a.platform} ← ${a.url}`);
-    for (const s of body.skipped ?? []) log(`skipped: ${s.node_id}@${s.platform} — ${s.reason}`);
+    for (const a of body.applied ?? []) log(`recorded: ${slotLabel(a)} ← ${a.url}`);
+    for (const s of body.skipped ?? []) log(`skipped: ${slotLabel(s)} — ${s.reason}`);
   }
   return { ok: true };
 }
@@ -442,7 +472,7 @@ function runKommit(input: KommitInput): RunShotResult {
   const { entries, commit, order, dryRun, cwd, argv, log, errorLog } = input;
   const withFile = entries.find((e) => e.file !== undefined);
   if (withFile) {
-    errorLog(`${withFile.node_id}@${withFile.platform}: a file is uploaded to a hosted project only. In a repo, give the image's path relative to the bundle as the url.`);
+    errorLog(`${slotLabel(withFile)}: a file is uploaded to a hosted project only. In a repo, give the image's path relative to the bundle as the url.`);
     return { ok: false };
   }
   const bundlePath = resolve(cwd, flagValue(argv, "--bundle") ?? DEFAULT_BUNDLE_PATH);
@@ -458,6 +488,7 @@ function runKommit(input: KommitInput): RunShotResult {
     op: "record_screenshot",
     node_id: e.node_id,
     platform: e.platform,
+    ...(e.format !== undefined ? { format: e.format } : {}),
     source,
     form: formOf(e.url),
     value: e.url,
@@ -467,7 +498,7 @@ function runKommit(input: KommitInput): RunShotResult {
 
   if (dryRun) {
     log(`Would record ${ops.length} ${source} screenshot(s) into ${bundlePath}:`);
-    for (const e of entries) log(`  ${e.node_id}@${e.platform} ← ${e.url}`);
+    for (const e of entries) log(`  ${slotLabel(e)} ← ${e.url}`);
     return { ok: true };
   }
 

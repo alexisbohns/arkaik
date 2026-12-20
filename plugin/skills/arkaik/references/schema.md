@@ -206,6 +206,22 @@ interface MapDefinition extends Record<string, unknown> {
   display?: MapDisplayOptions;
 }
 
+interface ProductDefinition extends Record<string, unknown> {
+  /** Kebab-case, unique within the project. */
+  id: string;
+  title: string;
+  description?: string;
+  platforms: PlatformId[];
+  /**
+   * The screen formats `web` screenshots can take, a menu like `platforms`.
+   * Meaningful only when `platforms` has `web`; absent or empty means a single
+   * `web` screenshot slot, exactly as before formats existed.
+   */
+  web_formats?: FormatId[];
+  /** This product's journey anchor; generalizes `project.root_node_id`. */
+  root_node_id?: string;
+}
+
 interface ProjectMetadata extends Record<string, unknown> {
   /**
    * @deprecated Superseded by the per-map `map_display` below. Still parsed,

@@ -229,6 +229,133 @@ async function main() {
     rmSync(dir, { recursive: true, force: true });
   }
 
+  // --- web screen formats (docs/superpowers/specs/2026-12-20-web-screen-formats-design.md) ---
+  const FORMATS_MANIFEST = JSON.stringify([
+    { node_id: "V-home", platform: "web", format: "mobile", url: "https://shots.example/home-m.png" },
+    { node_id: "V-home", platform: "web", format: "desktop", url: "https://shots.example/home-d.png" },
+    { node_id: "V-home", platform: "web", url: "https://shots.example/home.png" },
+  ]);
+  {
+    const dir = linkedDir();
+    writeFileSync(path.join(dir, "shots.json"), FORMATS_MANIFEST);
+    const http = makeMockHttpClient(() => jsonResponse(200, {
+      version: "2",
+      applied: [
+        { node_id: "V-home", platform: "web", format: "mobile", url: "https://shots.example/home-m.png" },
+        { node_id: "V-home", platform: "web", format: "desktop", url: "https://shots.example/home-d.png" },
+        { node_id: "V-home", platform: "web", url: "https://shots.example/home.png" },
+      ],
+      skipped: [],
+      events: [],
+    }));
+    const out = [];
+    const result = await runShot(["--manifest", "shots.json", "--commit", "abc1234", "--order", "5"], { cwd: dir, env: { ARKAIK_TOKEN: "t" }, httpClient: http, log: (m) => out.push(m), errorLog: (m) => out.push(m) });
+    const body = http.calls[0] ? JSON.parse(http.calls[0].init.body) : { entries: [] };
+    check("formats hosted: a manifest format reaches the request body, and an entry without one carries no key", result.ok === true && body.entries[0].format === "mobile" && body.entries[1].format === "desktop" && !("format" in body.entries[2]), JSON.stringify(body));
+    check("formats hosted: the output names each slot", out.some((m) => /recorded: V-home@web:mobile ←/.test(m)) && out.some((m) => /recorded: V-home@web:desktop ←/.test(m)) && out.some((m) => /recorded: V-home@web ←/.test(m)), () => out.join("\n"));
+    rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    const dir = linkedDir();
+    const http = makeMockHttpClient(() => jsonResponse(200, { version: "2", applied: [], skipped: [{ index: 0, node_id: "V-home", platform: "web", format: "mobile", reason: "unchanged" }], events: [] }));
+    const out = [];
+    const result = await runShot(["V-home", "web", "https://shots.example/home-m.png", "--format", "mobile", "--commit", "abc1234", "--order", "5"], { cwd: dir, env: { ARKAIK_TOKEN: "t" }, httpClient: http, log: (m) => out.push(m), errorLog: (m) => out.push(m) });
+    const body = http.calls[0] ? JSON.parse(http.calls[0].init.body) : { entries: [] };
+    check("formats hosted: the positional --format reaches the request body", result.ok === true && body.entries[0].format === "mobile" && body.entries[0].platform === "web", JSON.stringify(body));
+    check("formats hosted: a skip names the slot", out.some((m) => /skipped: V-home@web:mobile — unchanged/.test(m)), () => out.join("\n"));
+    rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    const dir = linkedDir();
+    const http = makeMockHttpClient(() => jsonResponse(422, { error: "refused", refusals: [{ index: 0, node_id: "V-home", platform: "ios", format: "mobile", reason: "format_not_applicable", detail: "ios has no screen formats; only web does" }] }));
+    const out = [];
+    const result = await runShot(["V-home", "ios", "https://shots.example/a.png", "--format", "mobile", "--commit", "abc1234", "--order", "5"], { cwd: dir, env: { ARKAIK_TOKEN: "t" }, httpClient: http, log: (m) => out.push(m), errorLog: (m) => out.push(m) });
+    check("formats hosted: a format_not_applicable refusal is exit 1 naming the slot", result.ok === false && out.some((m) => /V-home@ios:mobile.*format_not_applicable/.test(m)), () => out.join("\n"));
+    rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    const dir = linkedDir();
+    const http = makeMockHttpClient(() => jsonResponse(200, {}));
+    const out = [];
+    const result = await runShot(["V-home", "web", "https://shots.example/a.png", "--format", "tablet", "--commit", "abc1234", "--order", "5"], { cwd: dir, env: { ARKAIK_TOKEN: "t" }, httpClient: http, log: (m) => out.push(m), errorLog: (m) => out.push(m) });
+    check("formats: an unknown --format fails before any request, naming the formats", result.ok === false && http.calls.length === 0 && out.some((m) => /"tablet"/.test(m) && /mobile, desktop/.test(m)), () => out.join("\n"));
+    writeFileSync(path.join(dir, "bad.json"), JSON.stringify([{ node_id: "V-home", platform: "web", format: "tablet", url: "https://shots.example/a.png" }]));
+    const out2 = [];
+    const result2 = await runShot(["--manifest", "bad.json", "--commit", "abc1234", "--order", "5"], { cwd: dir, env: { ARKAIK_TOKEN: "t" }, httpClient: http, log: (m) => out2.push(m), errorLog: (m) => out2.push(m) });
+    check("formats: an unknown manifest format fails before any request", result2.ok === false && http.calls.length === 0 && out2.some((m) => /bad\.json\[0\]\.format/.test(m) && /mobile, desktop/.test(m)), () => out2.join("\n"));
+    const out4 = [];
+    const result4 = await runShot(["V-home", "web", "https://shots.example/a.png", "--commit", "abc1234", "--order", "5", "--format"], { cwd: dir, env: { ARKAIK_TOKEN: "t" }, httpClient: http, log: (m) => out4.push(m), errorLog: (m) => out4.push(m) });
+    check("formats: a trailing --format with no value is refused, not recorded as the plain slot", result4.ok === false && http.calls.length === 0 && out4.some((m) => /--format needs a value/.test(m)), () => out4.join("\n"));
+    const out3 = [];
+    const result3 = await runShot(["--manifest", "shots.json", "--format", "mobile", "--commit", "abc1234", "--order", "5"], { cwd: dir, env: { ARKAIK_TOKEN: "t" }, httpClient: http, log: (m) => out3.push(m), errorLog: (m) => out3.push(m) });
+    check("formats: --format without a positional shot is refused, not silently ignored", result3.ok === false && http.calls.length === 0 && out3.some((m) => /--format/.test(m) && /positional/.test(m)), () => out3.join("\n"));
+    rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    const dir = linkedDir();
+    writeFileSync(path.join(dir, "shots.json"), FORMATS_MANIFEST);
+    const http = makeMockHttpClient(() => jsonResponse(200, {}));
+    const out = [];
+    const result = await runShot(["--manifest", "shots.json", "--commit", "abc1234", "--order", "5", "--dry-run"], { cwd: dir, env: {}, httpClient: http, log: (m) => out.push(m), errorLog: (m) => out.push(m) });
+    check("formats: a dry run names each slot and sends nothing", result.ok === true && http.calls.length === 0 && out.some((m) => /V-home@web:mobile ←/.test(m)) && out.some((m) => /V-home@web:desktop ←/.test(m)) && out.some((m) => /V-home@web ←/.test(m)), () => out.join("\n"));
+    rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    // Uploads are content-addressed: each image gets the url of its own bytes, so the two formats of one view never share or overwrite an object.
+    const PNG_M = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 1, 1]);
+    const PNG_D = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 2, 2]);
+    const dir = linkedDir();
+    writeFileSync(path.join(dir, "m.png"), PNG_M);
+    writeFileSync(path.join(dir, "d.png"), PNG_D);
+    writeFileSync(path.join(dir, "shots.json"), JSON.stringify([
+      { node_id: "V-home", platform: "web", format: "mobile", file: "m.png" },
+      { node_id: "V-home", platform: "web", format: "desktop", file: "d.png" },
+    ]));
+    let uploads = 0;
+    const http = makeMockHttpClient((url) => {
+      if (/\/assets$/.test(url)) {
+        uploads++;
+        return jsonResponse(201, { id: `${String(uploads).repeat(64)}.png`, url: `https://arkaik.test/api/graph/projects/prj_test/assets/${String(uploads).repeat(64)}.png`, bytes: 14, content_type: "image/png" });
+      }
+      return jsonResponse(200, { version: "2", applied: [], skipped: [], events: [] });
+    });
+    const out = [];
+    const result = await runShot(["--manifest", "shots.json", "--commit", "abc1234", "--order", "5"], { cwd: dir, env: { ARKAIK_TOKEN: "t" }, httpClient: http, log: (m) => out.push(m), errorLog: (m) => out.push(m) });
+    const door = http.calls.find((c) => /\/screenshots$/.test(c.url));
+    const entries = door ? JSON.parse(door.init.body).entries : [];
+    check("formats hosted file: each format uploads its own image and records its own url", result.ok === true && uploads === 2 && entries[0].format === "mobile" && entries[1].format === "desktop" && entries[0].url !== entries[1].url, () => `${out.join("\n")} ${JSON.stringify(entries)}`);
+    rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    const dir = mkdtempSync(path.join(tmpdir(), "arkaik-shot-kommit-fmt-"));
+    mkdirSync(path.join(dir, "docs", "arkaik"), { recursive: true });
+    const bundlePath = path.join(dir, "docs", "arkaik", "bundle.json");
+    const journalPath = path.join(dir, "docs", "arkaik", "journal.jsonl");
+    writeFileSync(bundlePath, BUNDLE);
+    writeFileSync(journalPath, `${CREATED}\n`);
+    writeFileSync(path.join(dir, "shots.json"), FORMATS_MANIFEST);
+    const res = spawnSync(process.execPath, [CLI, "shot", "--manifest", "shots.json", "--commit", "abc1234", "--order", "7"], { encoding: "utf8", cwd: dir });
+    check("formats kommit: exits 0", res.status === 0, res.stderr + res.stdout);
+    const home = JSON.parse(readFileSync(bundlePath, "utf8")).nodes.find((n) => n.id === "V-home");
+    check("formats kommit: each format lands in its own map, the plain slot in platformScreenshots", home.metadata?.webFormatScreenshots?.mobile === "https://shots.example/home-m.png" && home.metadata.webFormatScreenshots.desktop === "https://shots.example/home-d.png" && home.metadata.platformScreenshots?.web === "https://shots.example/home.png", JSON.stringify(home.metadata));
+    check("formats kommit: the meta carries ci provenance per format", home.metadata?.webFormatScreenshotMeta?.mobile?.ci_order === 7 && home.metadata.webFormatScreenshotMeta.desktop?.ci_order === 7, JSON.stringify(home.metadata));
+    const lines = readFileSync(journalPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const recorded = lines.filter((e) => e.type === "screenshot.recorded");
+    check("formats kommit: the journal holds the format on its events, and none on the plain one", recorded.find((e) => e.format === "mobile" && e.url === "https://shots.example/home-m.png") !== undefined && recorded.find((e) => e.format === "desktop") !== undefined && recorded.find((e) => e.url === "https://shots.example/home.png" && !("format" in e)) !== undefined, JSON.stringify(recorded));
+    check("formats kommit: the printed lines tell mobile from desktop", /screenshot recorded \[web:mobile\]/.test(res.stdout) && /screenshot recorded \[web:desktop\]/.test(res.stdout) && /screenshot recorded \[web\] ->/.test(res.stdout), res.stdout);
+    const validate = spawnSync(process.execPath, [CLI, "validate", bundlePath], { encoding: "utf8", cwd: dir });
+    check("formats kommit: the bundle validates after the write", validate.status === 0, validate.stdout + validate.stderr);
+    const again = spawnSync(process.execPath, [CLI, "shot", "--manifest", "shots.json", "--commit", "abc1234", "--order", "7"], { encoding: "utf8", cwd: dir });
+    check("formats kommit: a re-run writes nothing", again.status === 0 && readFileSync(journalPath, "utf8").trim().split("\n").length === lines.length, again.stdout + again.stderr);
+    const before = readFileSync(bundlePath, "utf8");
+    const ios = spawnSync(process.execPath, [CLI, "shot", "V-home", "ios", "https://shots.example/i.png", "--format", "mobile"], { encoding: "utf8", cwd: dir });
+    check("formats kommit: a format on a platform other than web is refused and the bundle is untouched", ios.status === 1 && /format_not_applicable|no screen formats/.test(ios.stderr) && readFileSync(bundlePath, "utf8") === before, ios.stdout + ios.stderr);
+    const positional = spawnSync(process.execPath, [CLI, "shot", "V-home", "web", "https://shots.example/home-m2.png", "--format", "mobile"], { encoding: "utf8", cwd: dir });
+    const lines2 = readFileSync(journalPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    check("formats kommit: a positional --format records a manual shot for that format", positional.status === 0 && lines2.some((e) => e.type === "screenshot.recorded" && e.format === "mobile" && e.source === "manual" && e.url === "https://shots.example/home-m2.png"), positional.stdout + positional.stderr);
+    rmSync(dir, { recursive: true, force: true });
+  }
+
   // --- argv errors ------------------------------------------------------------------
   {
     const res = spawnSync(process.execPath, [CLI, "shot", "--manifest=shots.json"], { encoding: "utf8" });

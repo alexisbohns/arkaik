@@ -804,6 +804,17 @@ async function main() {
     );
 
     state.uploads.length = 0;
+    state.receivedOps.length = 0;
+    const recordedFormatFile = await rpc(remoteEnv, [], [initialize, call(48, "record_screenshot", { node_id: "V-home", platform: "web", format: "mobile", file: pngPath })]);
+    const formatOps = state.receivedOps[0] ?? [];
+    check(
+      "record_screenshot with a file and a format uploads, then records the url for that format",
+      state.uploads.length === 1 && formatOps.length === 1 && formatOps[0].op === "record_screenshot" && formatOps[0].format === "mobile" && formatOps[0].form === "url" && formatOps[0].value === uploadBody?.url,
+      JSON.stringify({ ops: formatOps, res: recordedFormatFile.responses.find((r) => r.id === 48) }),
+    );
+    check("without a format the recorded op carries no format key", recordedOps.length === 1 && !("format" in recordedOps[0]), JSON.stringify(recordedOps));
+
+    state.uploads.length = 0;
     const both = await rpc(remoteEnv, [], [initialize, call(42, "record_screenshot", { node_id: "V-home", platform: "web", file: pngPath, form: "url", value: "https://x.test/a.png" })]);
     check("record_screenshot refuses a file together with form/value", isError(both.responses, 42) && state.uploads.length === 0);
 

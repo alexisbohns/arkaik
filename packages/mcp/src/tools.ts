@@ -7,6 +7,7 @@
 
 import {
   EDGE_TYPE_IDS,
+  FORMAT_IDS,
   MAX_SCREENSHOT_UPLOAD_BYTES,
   PLATFORM_IDS,
   SPECIES_IDS,
@@ -35,6 +36,7 @@ import {
   stakeMetadataWith,
   type Edge,
   type EventInput,
+  type FormatId,
   type JournalEvent,
   type MutationOp,
   type MutationOutcome,
@@ -174,7 +176,16 @@ function requirePlatform(args: Record<string, unknown>): PlatformId {
   return platform;
 }
 
-/** Narrow a tool argument to a screenshot form, refusing anything else. */
+/** The optional `format` argument (a screen format of `web`), refusing anything that is not one. Whether the platform has formats is the op's call. */
+function optionalFormat(args: Record<string, unknown>): { format?: FormatId } {
+  if (args.format === undefined) return {};
+  const format = FORMAT_IDS.find((id) => id === args.format);
+  if (format === undefined) {
+    throw new ToolError(`${JSON.stringify(args.format)} is not a screen format (expected one of: ${FORMAT_IDS.join(", ")}).`);
+  }
+  return { format };
+}
+
 /**
  * Upload a local image into the hosted project's private bucket and return its
  * authenticated URL (spec 2026-12-19). Refused in repo mode, where a
@@ -211,6 +222,7 @@ async function uploadScreenshotFile(ctx: ToolContext, file: string): Promise<{ i
   }
 }
 
+/** Narrow a tool argument to a screenshot form, refusing anything else. */
 function requireScreenshotForm(args: Record<string, unknown>): "url" | "path" | "data" {
   const raw = requireString(args, "form");
   if (raw === "url" || raw === "path" || raw === "data") return raw;
@@ -643,12 +655,13 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
     {
       name: "record_screenshot",
       description:
-        "Record a screenshot for one platform slot of a view or acceptance (screenshot.recorded). Give `form` and `value` — url (https), path (relative to the bundle) or data (an image data URI) — or, on a hosted project, `file` instead: a local image that is uploaded to the project's private storage first and recorded by its url. Source is manual; CI posts through the screenshots door. Never patch metadata.platformScreenshots with update_node.",
+        "Record a screenshot for one slot of a view or acceptance (screenshot.recorded): a platform, or — for web, when the product captures both layouts — one `format` (mobile or desktop) of it. Give `form` and `value` — url (https), path (relative to the bundle) or data (an image data URI) — or, on a hosted project, `file` instead: a local image that is uploaded to the project's private storage first and recorded by its url. Source is manual; CI posts through the screenshots door. Never patch metadata.platformScreenshots with update_node.",
       inputSchema: {
         type: "object",
         properties: {
           node_id: { type: "string" },
           platform: { type: "string", enum: [...PLATFORM_IDS] },
+          format: { type: "string", enum: [...FORMAT_IDS], description: "web only: the screen format this shot is for. Omit for the plain platform slot." },
           form: { type: "string", enum: ["url", "path", "data"] },
           value: { type: "string", description: "The https URL, relative path or image data URI, per form." },
           file: { type: "string", description: "Hosted only, instead of form and value: a local image to upload and record." },
@@ -661,6 +674,7 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
     async (args) => {
       const nodeId = requireString(args, "node_id");
       const platform = requirePlatform(args);
+      const format = optionalFormat(args);
       let form: "url" | "path" | "data";
       let value: string;
       if (args.file !== undefined) {
@@ -679,6 +693,7 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
           op: "record_screenshot",
           node_id: nodeId,
           platform,
+          ...format,
           source: "manual",
           form,
           value,
@@ -699,10 +714,14 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
   tool(
     {
       name: "remove_screenshot",
-      description: "Clear one platform slot's screenshot (screenshot.removed). The slot's CI order watermark survives, so a late CI re-run cannot bring the shot back.",
+      description: "Clear one slot's screenshot (screenshot.removed): a platform, or one `format` (mobile or desktop) of web. The slot's CI order watermark survives, so a late CI re-run cannot bring the shot back.",
       inputSchema: {
         type: "object",
-        properties: { node_id: { type: "string" }, platform: { type: "string", enum: [...PLATFORM_IDS] } },
+        properties: {
+          node_id: { type: "string" },
+          platform: { type: "string", enum: [...PLATFORM_IDS] },
+          format: { type: "string", enum: [...FORMAT_IDS], description: "web only: the screen format to clear. Omit for the plain platform slot." },
+        },
         required: ["node_id", "platform"],
         additionalProperties: false,
       },
@@ -710,8 +729,9 @@ export function buildCatalog(ctx: ToolContext): { tools: ToolDefinition[]; handl
     async (args) => {
       const nodeId = requireString(args, "node_id");
       const platform = requirePlatform(args);
+      const format = optionalFormat(args);
       const graph = await load(ctx);
-      const ops: MutationOp[] = [{ op: "remove_screenshot", node_id: nodeId, platform }];
+      const ops: MutationOp[] = [{ op: "remove_screenshot", node_id: nodeId, platform, ...format }];
       const outcome = mutate(graph, ops);
       const node = outcome.nodes.find((candidate) => candidate.id === nodeId)!;
       if (outcome.eventInputs.length === 0) return { node, events: [], note: "No-op — the slot was already empty." };

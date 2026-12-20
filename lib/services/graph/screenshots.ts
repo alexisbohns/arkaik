@@ -1,4 +1,4 @@
-import { PLATFORM_IDS, decideScreenshot, type MutationOp, type Node, type PlatformId } from "@arkaik/schema";
+import { FORMAT_IDS, PLATFORM_IDS, decideScreenshot, isFormatId, type FormatId, type MutationOp, type Node, type PlatformId } from "@arkaik/schema";
 
 /**
  * The pure core behind `POST /api/graph/projects/{id}/screenshots` (spec
@@ -21,6 +21,8 @@ import { PLATFORM_IDS, decideScreenshot, type MutationOp, type Node, type Platfo
 export interface ScreenshotEntry {
   node_id: string;
   platform: PlatformId;
+  /** One screen format of `web`; absent is the plain platform slot. */
+  format?: FormatId;
   url: string;
   commit: string;
   order: number;
@@ -33,6 +35,7 @@ export interface ScreenshotRefusal {
   index: number;
   node_id: string;
   platform: PlatformId;
+  format?: FormatId;
   reason: ScreenshotRefusalReason;
   detail?: string;
 }
@@ -41,12 +44,14 @@ export interface ScreenshotSkip {
   index: number;
   node_id: string;
   platform: PlatformId;
+  format?: FormatId;
   reason: "stale_order" | "unchanged";
 }
 
 export interface ScreenshotApplied {
   node_id: string;
   platform: PlatformId;
+  format?: FormatId;
   url: string;
 }
 
@@ -57,7 +62,7 @@ export type ScreenshotPlan =
 const MAX_ENTRIES = 100;
 const MAX_DETAIL_LENGTH = 2000;
 const BODY_KEYS: ReadonlySet<string> = new Set(["entries"]);
-const ENTRY_KEYS: ReadonlySet<string> = new Set(["node_id", "platform", "url", "commit", "order", "detail"]);
+const ENTRY_KEYS: ReadonlySet<string> = new Set(["node_id", "platform", "format", "url", "commit", "order", "detail"]);
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
 function isNonEmptyString(value: unknown): value is string {
@@ -95,6 +100,9 @@ export function parseScreenshotEntries(body: unknown): ScreenshotEntry[] | { err
     }
     if (!isNonEmptyString(e.node_id)) return { error: `entries[${index}].node_id must be a non-empty string` };
     if (!isPlatformId(e.platform)) return { error: `entries[${index}].platform is required and must be one of: ${PLATFORM_IDS.join(", ")}` };
+    if (e.format !== undefined && !isFormatId(e.format)) {
+      return { error: `entries[${index}].format must be one of: ${FORMAT_IDS.join(", ")} when present` };
+    }
     if (!isNonEmptyString(e.url)) return { error: `entries[${index}].url must be a non-empty string` };
     if (!isNonEmptyString(e.commit)) return { error: `entries[${index}].commit must be a non-empty string` };
     if (typeof e.order !== "number" || !Number.isInteger(e.order) || e.order < 0) {
@@ -105,12 +113,15 @@ export function parseScreenshotEntries(body: unknown): ScreenshotEntry[] | { err
       if (e.detail.length > MAX_DETAIL_LENGTH) return { error: `entries[${index}].detail must be at most ${MAX_DETAIL_LENGTH} characters` };
       if (CONTROL_CHARACTERS.test(e.detail)) return { error: `entries[${index}].detail must not contain control characters` };
     }
-    const key = `${e.node_id}@${e.platform}`;
-    if (seen.has(key)) return { error: `entries[${index}] repeats ${key}; each (node_id, platform) pair may appear once` };
+    // A slot, not a platform: mobile and desktop of one view are two entries; `web` and `web:mobile` too.
+    // `slotKeyOf` for every valid slot; spelled out so `ios` + `mobile` (refused later, with its index) cannot read as `web:mobile`.
+    const key = `${e.node_id}@${e.format === undefined ? e.platform : `${e.platform}:${e.format}`}`;
+    if (seen.has(key)) return { error: `entries[${index}] repeats ${key}; each (node_id, platform or platform:format) slot may appear once` };
     seen.add(key);
     parsed.push({
       node_id: e.node_id,
       platform: e.platform,
+      ...(e.format !== undefined ? { format: e.format } : {}),
       url: e.url,
       commit: e.commit,
       order: e.order,
@@ -130,9 +141,11 @@ export function planScreenshots(nodes: readonly Node[], entries: readonly Screen
 
   for (const [index, entry] of entries.entries()) {
     const { node_id, platform } = entry;
+    const slot = entry.format !== undefined ? { format: entry.format } : {};
     const input = {
       node_id,
       platform,
+      ...slot,
       source: "ci" as const,
       form: "url" as const,
       value: entry.url,
@@ -146,14 +159,14 @@ export function planScreenshots(nodes: readonly Node[], entries: readonly Screen
         decision.code === "node_not_found" ? "unknown_node"
         : decision.code === "invalid_screenshot" ? "invalid_url"
         : decision.code;
-      refusals.push({ index, node_id, platform, reason, detail: decision.message });
+      refusals.push({ index, node_id, platform, ...slot, reason, detail: decision.message });
       continue;
     }
     if (decision.kind === "skip") {
-      skipped.push({ index, node_id, platform, reason: decision.reason });
+      skipped.push({ index, node_id, platform, ...slot, reason: decision.reason });
       continue;
     }
-    applied.push({ node_id, platform, url: entry.url });
+    applied.push({ node_id, platform, ...slot, url: entry.url });
     ops.push({ op: "record_screenshot", ...input });
   }
 
