@@ -8,9 +8,9 @@
  * skips and refusals to its caller before the ops run. Two callers, one rule —
  * the reason this is not inlined in either.
  *
- * Deliberately **zod-free** (type-only imports): `crossCheckJournal` reads the
- * reducers below, and `validate.ts` bundles that into the
- * standalone validator.
+ * Deliberately **zod-free** (it imports only the plain id lists, never
+ * `enums.ts`): `crossCheckJournal` reads the reducers below, and `validate.ts`
+ * bundles that into the standalone validator.
  *
  * ## The ingest rule (spec § 4)
  * - a `manual` shot is always accepted and becomes current;
@@ -116,6 +116,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** The longest slice of a caller's string a refusal message quotes. */
+const MAX_QUOTED_FORMAT_CHARS = 24;
+
+/**
+ * A short, never-throwing description of a value that is not a format id. The
+ * route hands this unvalidated JSON, so the message quotes at most
+ * {@link MAX_QUOTED_FORMAT_CHARS} characters of a string and names anything
+ * structured by its kind alone (no serializing a huge or circular value).
+ */
+function describeBadFormat(value: unknown): string {
+  if (typeof value === "string") {
+    const quoted = JSON.stringify(value.slice(0, MAX_QUOTED_FORMAT_CHARS));
+    return value.length > MAX_QUOTED_FORMAT_CHARS ? `${quoted.slice(0, -1)}…"` : quoted;
+  }
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "an array";
+  if (typeof value === "object") return "an object";
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value);
+  return `a ${typeof value}`;
+}
+
 /**
  * Whether `format` may name a slot of `platform`: absent (the plain platform
  * slot), or a known format of `web`. The one check both screenshot ops share.
@@ -124,7 +145,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export function formatRefusal(platform: PlatformId, format: unknown): { code: "format_not_applicable"; message: string } | null {
   if (format === undefined) return null;
-  if (!isFormatId(format)) return { code: "format_not_applicable", message: `${JSON.stringify(format) ?? String(format)} is not a screen format (mobile, desktop)` };
+  if (!isFormatId(format)) return { code: "format_not_applicable", message: `${describeBadFormat(format)} is not a screen format (mobile, desktop)` };
   if (platform !== "web") return { code: "format_not_applicable", message: `${platform} has no screen formats; only web does` };
   return null;
 }
@@ -248,7 +269,8 @@ export function decideScreenshot(node: Node | undefined, input: ScreenshotInput)
 /**
  * The slot a `screenshot.*` event belongs to, or null when it belongs to none.
  * No `format` is the plain platform slot; a `format` that is unknown, or sits
- * on a platform other than `web`, names no slot, so every reducer skips it.
+ * on a platform other than `web`, names no slot, so every reducer skips it. So
+ * does an event whose `platform` is not a known platform id, format or not.
  */
 function eventSlotKey(ev: JournalEvent): ShotSlotKey | null {
   if (ev.type !== "screenshot.recorded" && ev.type !== "screenshot.removed") return null;

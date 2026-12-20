@@ -6,8 +6,9 @@
  * the ordering helper, the JSONL sidecar parser, and the snapshot↔journal
  * cross-check. It does **not** emit events — app-side emission is M3.
  *
- * Deliberately **zod-free** (type-only imports from ./ids, plus the zod-free
- * `normalizeStatus` from ./legacy-status, itself built on the plain ID lists).
+ * Deliberately **zod-free** (imports from ./ids — types, plus the plain
+ * `isFormatId` guard — and the zod-free `normalizeStatus` from ./legacy-status,
+ * itself built on the plain ID lists; never ./enums).
  * validate.ts — which is bundled into the zero-dependency standalone validator
  * — imports {@link crossCheckJournal} from here, so pulling zod in would bloat
  * that artifact for no benefit. The zod schemas for these types live in

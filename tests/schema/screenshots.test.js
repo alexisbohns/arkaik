@@ -446,5 +446,34 @@ check("a data-form event with a filled slot: no diagnostic", untracked(crossChec
   check("with no product, cover reads the plain web slot, not a format", coverShotOf(node(["web"], { platformScreenshots: { web: "w.png" }, webFormatScreenshots: { mobile: "m.png" } }), null) === "w.png");
 }
 
+{
+  // formatRefusal runs before any validation, on whatever JSON the route received: its message stays short.
+  const { formatRefusal } = schema;
+  const small = formatRefusal("web", "tablet");
+  check("formatRefusal still names a short bad value", small && small.code === "format_not_applicable" && small.message.includes('"tablet"'), JSON.stringify(small));
+  check("formatRefusal names a platform that has no formats", /ios has no screen formats/.test(formatRefusal("ios", "mobile").message));
+  for (const [label, value] of [
+    ["a very long string", "x".repeat(100000)],
+    ["a very long string of escapes", '"\n'.repeat(50000)],
+    ["a very large array", Array.from({ length: 20000 }, (_, i) => `item-${i}`)],
+    ["a very large object", Object.fromEntries(Array.from({ length: 20000 }, (_, i) => [`key-${i}`, i]))],
+    ["a bigint", 12345678901234567890n],
+    ["a circular object", (() => { const o = {}; o.self = o; return o; })()],
+  ]) {
+    let refusal;
+    try { refusal = formatRefusal("web", value); } catch (e) { refusal = e; }
+    check(`formatRefusal bounds its message for ${label}`, refusal && refusal.code === "format_not_applicable" && typeof refusal.message === "string" && refusal.message.length <= 200, refusal instanceof Error ? String(refusal) : String(refusal && refusal.message.length));
+  }
+}
+
+{
+  // An event whose platform is no platform id belongs to no slot, with or without a format.
+  const { reduceScreenshotSlots, currentScreenshot, screenshotHistory } = schema;
+  const odd = [created, recorded("01P", "2026-01-02T00:00:00.000Z", { platform: "playstation" }), recorded("01Q", "2026-01-02T00:00:01.000Z", { platform: "playstation", format: "mobile" })];
+  const slots = reduceScreenshotSlots(odd).get("V-home");
+  check("an event for an unknown platform belongs to no slot", slots === undefined || slots.size === 0, JSON.stringify(slots && [...slots.keys()]));
+  check("an unknown-platform event is invisible to every known slot", currentScreenshot(odd, "V-home", "ios") === undefined && screenshotHistory(odd, "V-home", "web").length === 0);
+}
+
 if (failures > 0) process.exit(1);
 console.log("All screenshot checks passed.");
