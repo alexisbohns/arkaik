@@ -212,7 +212,8 @@ export function ProductFormDialog({
                 ariaDescribedBy={`${fieldId}-web-formats-hint`}
               />
               <p id={`${fieldId}-web-formats-hint`} className="text-xs text-muted-foreground">
-                One screenshot per format. Status stays shared.
+                One screenshot per format. Status stays shared. Turning a format off hides its screenshots; it never
+                deletes them.
               </p>
             </Field>
           )}

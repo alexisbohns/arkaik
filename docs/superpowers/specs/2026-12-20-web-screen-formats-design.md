@@ -243,7 +243,9 @@ batch holds at most 500 ops.
 - A refiled manual shot does not carry the old slot's CI watermark.
 - "Filing never replaces a picture" is judged on the client's copy of the node.
   When someone else fills the same slot moments earlier, the filing can still
-  overwrite it. URL shots stay in the journal.
+  overwrite it. When what landed there is a newer CI shot, a filing sent as `ci`
+  is skipped as stale, but the remove that follows still clears the plain slot,
+  so the unfiled picture is gone from the map. URL shots stay in the journal.
 
 ## Shipping
 
