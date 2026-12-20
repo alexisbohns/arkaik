@@ -5,7 +5,7 @@ import { computeDeliveryItems, groupItemsByStatus, type DeliveryOptions } from "
 import { computeBacklog, computeReleaseEventCounts, type ReleaseEventCount } from "@/lib/utils/journal";
 import { addEffectiveNodeToRollup, createEmptyRollup, type PlatformStatusRollup } from "@/lib/utils/platform-status";
 import { nodeInScope, scopedPlatforms } from "@/lib/utils/product-scope";
-import { orderEvents, stakeEvidenceEventIds } from "@arkaik/schema";
+import { filledSlots, orderEvents, stakeEvidenceEventIds } from "@arkaik/schema";
 
 /**
  * Overview projections — the strategist reading over (snapshot, journal)
@@ -285,10 +285,9 @@ export function computeUnreachableFromRoot(
   return [...eligibleIds].filter((id) => !visited.has(id)).sort();
 }
 
+/** Any filled slot counts — a platform's, or a web format's. Which formats are missing is the Screens map's question, not health's. */
 function hasScreenshot(node: Pick<Node, "metadata">): boolean {
-  const screenshots = node.metadata?.platformScreenshots;
-  if (!screenshots) return false;
-  return Object.values(screenshots).some((value) => typeof value === "string" && value.length > 0);
+  return filledSlots(node).length > 0;
 }
 
 /**

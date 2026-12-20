@@ -37,7 +37,8 @@ import type { Node } from "@/lib/data/types";
  *
  * What it keeps is not an oversight either: `status`, `refs` and the
  * per-platform evidence (`platformStatuses`, `platformNotes`,
- * `platformScreenshots`) all carry over, because a duplicate is a starting
+ * `platformScreenshots`, and the web format shots `webFormatScreenshots` with
+ * their provenance) all carry over, because a duplicate is a starting
  * point rather than a blank. This is the opposite of a split, where every piece
  * starts as an idea and inherits no evidence at all (`planAcceptanceSplit`) —
  * there the original is being divided, here it is being repeated.

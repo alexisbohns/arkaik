@@ -61,12 +61,16 @@ function findRepresentativeAsset(nodes: unknown): PreviewAssetResolution {
     if (!isRecord(node)) continue;
     const metadata = node.metadata;
     if (!isRecord(metadata)) continue;
-    const screenshots = metadata.platformScreenshots;
-    if (!isRecord(screenshots)) continue;
 
-    for (const value of Object.values(screenshots)) {
-      const resolved = resolveAssetValue(value);
-      if (resolved.kind !== "none") return resolved;
+    // A node's platform shots, then its web format shots (mobile, desktop). Each
+    // value takes the same classification, so a private format shot resolves to
+    // the placeholder exactly as a private platform shot does.
+    for (const shots of [metadata.platformScreenshots, metadata.webFormatScreenshots]) {
+      if (!isRecord(shots)) continue;
+      for (const value of Object.values(shots)) {
+        const resolved = resolveAssetValue(value);
+        if (resolved.kind !== "none") return resolved;
+      }
     }
   }
 

@@ -1,11 +1,11 @@
 "use client";
 
 import { useId, useState } from "react";
-import type { ProductDefinition } from "@arkaik/schema";
+import { productWebFormats, type FormatId, type ProductDefinition } from "@arkaik/schema";
 
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
-import { PlatformToggleGroup } from "@/components/panels/PlatformToggleGroup";
+import { FormatToggleGroup, PlatformToggleGroup } from "@/components/panels/PlatformToggleGroup";
 import {
   Dialog,
   DialogContent,
@@ -106,6 +106,13 @@ export function ProductFormDialog({
       ? (product.platforms as PlatformId[]).filter(isKnownPlatform)
       : [],
   );
+  /**
+   * Read through `productWebFormats`, so a malformed stored value is ignored
+   * rather than rendered. Held apart from `platforms` on purpose: unchecking Web
+   * only hides the toggles, and checking it again before saving brings the
+   * earlier choice back. `upsertProduct` is what drops the key.
+   */
+  const [webFormats, setWebFormats] = useState<FormatId[]>(() => productWebFormats(product));
 
   const editing = product !== null;
   const id = editing ? product.id : deriveProductId(title, existingIds);
@@ -123,7 +130,7 @@ export function ProductFormDialog({
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (!title.trim() || busy) return;
-    onSave({ id, title: title.trim(), description, platforms });
+    onSave({ id, title: title.trim(), description, platforms, webFormats });
   }
 
   return (
@@ -193,6 +200,23 @@ export function ProductFormDialog({
               </p>
             )}
           </Field>
+
+          {platforms.includes("web") && (
+            <Field label="Web formats">
+              {/* A format is a place a screenshot goes, never a status: turning
+                  one off keeps its screenshots, it only stops showing them. */}
+              <FormatToggleGroup
+                value={webFormats}
+                onChange={setWebFormats}
+                ariaLabel="Web formats this product keeps screenshots for"
+                ariaDescribedBy={`${fieldId}-web-formats-hint`}
+              />
+              <p id={`${fieldId}-web-formats-hint`} className="text-xs text-muted-foreground">
+                One screenshot per format. Status stays shared. Turning a format off hides its screenshots; it never
+                deletes them.
+              </p>
+            </Field>
+          )}
         </form>
 
         <DialogFooter>

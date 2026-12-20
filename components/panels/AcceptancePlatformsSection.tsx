@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { useMemo, type CSSProperties } from "react";
 import type { Edge, Node, PlatformStatusMap } from "@/lib/data/types";
 import type { PlatformId } from "@/lib/config/platforms";
 import type { StatusId } from "@/lib/config/statuses";
-import type { ProductScope } from "@/lib/utils/product-scope";
+import { buildProductGraph, scopedProduct, type ProductScope } from "@/lib/utils/product-scope";
 import type { PromiseMark } from "@/lib/utils/acceptances-model";
 import { getEditablePlatformStatuses } from "@/lib/utils/platform-status";
 import { PanelGroup } from "@/components/panels/PanelGroup";
@@ -15,10 +15,10 @@ import { PromiseMarkGlyph } from "@/components/acceptances/kit";
 import { PLATFORM_LABELS, STATUS_LABELS } from "@/components/graph/nodes/node-styles";
 import { StatusSelectItems } from "@/components/layout/StatusSelectItems";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { ScreenshotPanelOp } from "@/lib/utils/screenshot-ops";
+import { panelShots, platformFieldsPatch, readShots, type PanelShots, type ScreenshotPanelOp } from "@/lib/utils/screenshot-ops";
 import { useAcceptancePanel } from "@/lib/hooks/useAcceptancePanel";
 import { useScreenshotStaleness } from "@/lib/hooks/useScreenshotStaleness";
-import type { PlatformScreenshotMetaMap } from "@arkaik/schema";
+import { useShotWrites } from "@/lib/hooks/useShotWrites";
 
 interface AcceptancePlatformsSectionProps {
   node: Node;
@@ -26,7 +26,7 @@ interface AcceptancePlatformsSectionProps {
   /** Absent on a read-only surface (the Changelog): the rows read, nothing is offered. */
   onUpdate?: (id: string, patch: Partial<Omit<Node, "id" | "project_id">>) => Promise<void> | void;
   /** Screenshot writes go through the op, never through `onUpdate` — see `NodeDetailPanel`. */
-  onScreenshot?: (op: ScreenshotPanelOp) => Promise<void> | void;
+  onScreenshot?: (ops: ScreenshotPanelOp[]) => Promise<void> | void;
   allNodes?: Node[];
   allEdges?: Edge[];
 }
@@ -52,33 +52,24 @@ type Row = { mark: PromiseMark; name: string; target: PlatformId | undefined };
 export function AcceptancePlatformsSection({ node, scope, onUpdate, onScreenshot, allNodes, allEdges }: AcceptancePlatformsSectionProps) {
   const { promise, platforms } = useAcceptancePanel({ node, allNodes, allEdges, scope, readOnly: !onUpdate });
   const statuses: PlatformStatusMap = getEditablePlatformStatuses(node);
-  const screenshotMeta = (node.metadata?.platformScreenshotMeta ?? {}) as PlatformScreenshotMetaMap;
-  const stale = useScreenshotStaleness(node.id, scope.platforms, screenshotMeta);
-  // Holds every control while an op is in flight: `patchMetadata` spreads the
-  // pre-op `node.metadata`, and `update_node` replaces metadata wholesale, so a
-  // note typed during the window would overwrite the fresh slot. Same hazard
-  // and same hold as `PlatformVariantsSection`.
-  const [shotPending, setShotPending] = useState(false);
+  // With the graph, an acceptance that stores no product answers to the one its
+  // views belong to, so it offers that product's web formats under All products too.
+  const panel = useMemo(() => {
+    const graph = allNodes && allEdges ? buildProductGraph(allNodes, allEdges) : undefined;
+    return panelShots(node, scope.platforms, scopedProduct(node, scope, graph));
+  }, [allEdges, allNodes, node, scope]);
+  const stale = useScreenshotStaleness(node, panel.screenshotMeta);
+  const shotWrites = useShotWrites(node, onScreenshot);
 
-  async function runScreenshotOp(op: ScreenshotPanelOp) {
-    if (!onScreenshot) return;
-    setShotPending(true);
-    try {
-      await onScreenshot(op);
-    } finally {
-      setShotPending(false);
-    }
-  }
-
-  function patchMetadata(next: Record<string, unknown>) {
-    onUpdate?.(node.id, { metadata: { ...node.metadata, ...next } });
+  function patchPlatformFields(fields: Parameters<typeof platformFieldsPatch>[1]) {
+    onUpdate?.(node.id, platformFieldsPatch(node, fields));
   }
 
   function setStatus(platform: PlatformId, value: StatusId | undefined) {
     const next = { ...statuses };
     if (value) next[platform] = value;
     else delete next[platform];
-    patchMetadata({ platformStatuses: next });
+    patchPlatformFields({ platformStatuses: next });
   }
 
   const rows: Row[] = promise.marks.map((mark, i) => ({
@@ -116,33 +107,24 @@ export function AcceptancePlatformsSection({ node, scope, onUpdate, onScreenshot
                 platforms={scope.platforms}
                 statuses={statuses}
                 notes={node.metadata?.platformNotes}
-                screenshots={node.metadata?.platformScreenshots}
-                screenshotMeta={screenshotMeta}
+                slots={panel.slots}
+                shots={panel.shots}
+                unfiled={panel.unfiled}
+                screenshotMeta={panel.screenshotMeta}
                 stale={stale}
-                busy={shotPending}
+                busy={shotWrites.busy}
                 onStatusChange={setStatus}
                 onNotesChange={(platform: PlatformId, value) =>
-                  patchMetadata({ platformNotes: { ...node.metadata?.platformNotes, [platform]: value } })
+                  patchPlatformFields({ platformNotes: { ...node.metadata?.platformNotes, [platform]: value } })
                 }
-                onRecordScreenshot={
-                  onScreenshot
-                    ? (platform, form, value) => {
-                        void runScreenshotOp({ op: "record_screenshot", node_id: node.id, platform, source: "manual", form, value });
-                      }
-                    : undefined
-                }
-                onRemoveScreenshot={
-                  onScreenshot
-                    ? (platform) => {
-                        void runScreenshotOp({ op: "remove_screenshot", node_id: node.id, platform });
-                      }
-                    : undefined
-                }
+                onRecordScreenshot={shotWrites.onRecordScreenshot}
+                onRemoveScreenshot={shotWrites.onRemoveScreenshot}
+                onFileShot={shotWrites.onFileShot}
               />
             </div>
           </details>
         ) : (
-          <ReadNotes node={node} rows={rows} />
+          <ReadNotes node={node} rows={rows} panel={panel} scope={scope} />
         )}
       </div>
     </PanelGroup>
@@ -186,27 +168,42 @@ function StatusSelect({
   );
 }
 
-/** Read-only notes and screenshots: text and an image, no controls, nothing dead. */
-function ReadNotes({ node, rows }: { node: Node; rows: Row[] }) {
+/**
+ * Read-only notes and screenshots: text and images, no controls, nothing dead.
+ * Every filled slot in the menu, an unfiled web shot included.
+ */
+function ReadNotes({ node, rows, panel, scope }: { node: Node; rows: Row[]; panel: PanelShots; scope: ProductScope }) {
   const notes = (node.metadata?.platformNotes ?? {}) as Partial<Record<PlatformId, string>>;
-  const shots = (node.metadata?.platformScreenshots ?? {}) as Partial<Record<PlatformId, string>>;
-  const items = rows.filter((row) => row.target && (notes[row.target] || shots[row.target]));
+
+  const items = rows.flatMap((row) => {
+    if (!row.target) return [];
+    const shots = readShots(panel, row.target, {
+      platformNamed: row.mark.platform !== null,
+      multiPlatform: scope.isMultiPlatform,
+    });
+    return notes[row.target] || shots.length > 0 ? [{ target: row.target, name: row.name, shots }] : [];
+  });
   if (items.length === 0) return null;
   return (
     <ul className="kap-pnotes" aria-label="Notes and screenshots">
-      {items.map((row) => {
-        const target = row.target!;
-        return (
-          <li key={target} className="kap-pnote">
-            <span className="kap-pnote-name">{row.name}</span>
-            {notes[target] && <p className="kap-pnote-text">{notes[target]}</p>}
-            {shots[target] && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img className="kap-pnote-shot" src={shots[target]} alt={`Screenshot${row.mark.platform ? ` for ${row.name}` : ""}`} loading="lazy" />
-            )}
-          </li>
-        );
-      })}
+      {items.map(({ target, name, shots }) => (
+        <li key={target} className="kap-pnote">
+          <span className="kap-pnote-name">{name}</span>
+          {notes[target] && <p className="kap-pnote-text">{notes[target]}</p>}
+          {shots.map((shot) => {
+            // eslint-disable-next-line @next/next/no-img-element
+            const image = <img key={shot.key} className="kap-pnote-shot" src={shot.src} alt={shot.alt} loading="lazy" />;
+            return shot.name === undefined ? (
+              image
+            ) : (
+              <figure key={shot.key} className="kap-pnote-figure">
+                <figcaption className="np-pv-slot-name">{shot.name}</figcaption>
+                {image}
+              </figure>
+            );
+          })}
+        </li>
+      ))}
     </ul>
   );
 }

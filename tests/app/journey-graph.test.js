@@ -22,6 +22,7 @@ const {
   computeMapCounts,
   resolveProductScope,
   buildProductUsageIndex,
+  estimateJourneyCardSize,
 } = loadJourneyGraph();
 
 let failures = 0;
@@ -523,6 +524,81 @@ assert(
     graph.nodes.filter((node) => node.type === "flow" && node.data.renderVariant !== "branch").every((node) => typeof node.data.playlistCount === "number"),
     "every flow card carries the count, 0 for an empty playlist",
   );
+}
+
+// --- A card's cover is one answer: shotUrl (screen formats) ------------------
+//
+// `coverShotOf` is computed once, in the builder; the card and the height
+// estimate read only `data.shotUrl`, so they cannot disagree about whether an
+// image is there.
+{
+  const GAME = { id: "jeu", title: "Jeu", platforms: ["web"], web_formats: ["mobile", "desktop"] };
+  const MULTI = { id: "multi", title: "Multi", platforms: ["web", "ios"], web_formats: ["mobile", "desktop"] };
+  const formatProject = { ...bundle.project, metadata: { ...bundle.project.metadata, products: [GAME, MULTI] } };
+  const view = (id, product, platforms, metadata = {}) => ({
+    id, project_id: "p", species: "view", title: id, status: "live", platforms, metadata: { product, ...metadata },
+  });
+  const cover = (node, scope) => {
+    const byId = new Map([[node.id, node]]);
+    const graph = buildJourneyGraph({
+      dataNodes: [node],
+      dataEdges: [],
+      nodesById: byId,
+      composeParentByChild: new Map(),
+      explicitRootNode: node,
+      composeClosure: computeComposeClosure(node, new Map(), byId),
+      expandedFlows: new Set(),
+      display: { images: true, flow_platforms: "bars", view_platforms: "chips" },
+      viewApiRelationsByViewId: new Map(),
+      scope: scope ?? null,
+    });
+    const card = graph.nodes.find((candidate) => candidate.id === node.id);
+    return { card, height: estimateJourneyCardSize(card).height };
+  };
+  const gameScope = resolveProductScope({ project: formatProject }, "jeu");
+  const D = "https://shots.example/d.png";
+  const M = "https://shots.example/m.png";
+
+  const bare = cover(view("V-bare", "jeu", ["web"]), gameScope);
+  const onlyDesktop = cover(view("V-d", "jeu", ["web"], { webFormatScreenshots: { desktop: D } }), gameScope);
+  assert(onlyDesktop.card.data.shotUrl === D, "a view whose only shot is a web format shot gets it as shotUrl");
+  assert(bare.card.data.shotUrl === undefined, "a view with no shot has no shotUrl");
+  assert(
+    onlyDesktop.height - bare.height === 12 + 112,
+    `…and its estimated height includes the 112px image and its gap (got +${onlyDesktop.height - bare.height})`,
+  );
+  assert(
+    !("platformScreenshots" in onlyDesktop.card.data) && !("platformScreenshots" in bare.card.data),
+    "the card no longer carries the raw platformScreenshots map — shotUrl is the one field it reads",
+  );
+
+  const both = cover(view("V-both", "jeu", ["web"], { webFormatScreenshots: { desktop: D, mobile: M } }), gameScope);
+  assert(both.card.data.shotUrl === M, "mobile stands for the view before desktop");
+
+  const multi = resolveProductScope({ project: formatProject }, "multi");
+  const shotsOf = { platformScreenshots: { ios: "https://shots.example/i.png" }, webFormatScreenshots: { desktop: D } };
+  const webFirst = cover(view("V-m", "multi", ["web", "ios"], shotsOf), multi);
+  assert(webFirst.card.data.shotUrl === D, "declared ['web','ios']: web expands in place, so its desktop format comes before iOS");
+  const iosFirst = cover(view("V-i", "multi", ["ios", "web"], shotsOf), multi);
+  assert(iosFirst.card.data.shotUrl === "https://shots.example/i.png", "declared ['ios','web']: the cover follows the view's own platform order, so iOS comes first");
+
+  const unfiled = cover(view("V-u", "jeu", ["web"], { platformScreenshots: { web: "https://shots.example/u.png" } }), gameScope);
+  assert(
+    unfiled.card.data.shotUrl === "https://shots.example/u.png",
+    "an unfiled web shot still stands for the view once no expected slot has one",
+  );
+
+  const unscoped = cover(view("V-n", "jeu", ["web"], { webFormatScreenshots: { desktop: D } }));
+  assert(unscoped.card.data.shotUrl === D, "a build with no scope still finds a stored format shot");
+
+  const hostile = cover(view("V-h", "jeu", ["web"], { webFormatScreenshots: "nope", platformScreenshots: ["x"] }), gameScope);
+  assert(hostile.card.data.shotUrl === undefined && hostile.height === bare.height, "malformed shot metadata degrades to no shot");
+
+  const covered = estimateJourneyCardSize({
+    type: "view",
+    data: { platforms: ["web"], display: { images: true, view_platforms: "chips" }, coverUrl: "https://shots.example/c.png" },
+  });
+  assert(covered.height === onlyDesktop.height, "a cover_url alone reserves the same image as a shot does");
 }
 
 fs.rmSync(BUILD_DIR, { recursive: true, force: true });

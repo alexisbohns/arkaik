@@ -249,6 +249,12 @@ jobs:
       - name: Screenshot staleness tests (derived from the journal, never stored)
         run: npm run test:screenshot-staleness
 
+      - name: Panel screenshot ops tests (filing into a format, slots, metadata patches)
+        run: npm run test:screenshot-ops
+
+      - name: Journal event wording tests (a screenshot line names its slot)
+        run: npm run test:describe-event
+
       # The Arkademy library document's rules (lib/arkademy/): field bounds,
       # referential rules, warnings, the index, and the upload script's `check`
       # spawned with no database. Pure, so it gates here rather than only in

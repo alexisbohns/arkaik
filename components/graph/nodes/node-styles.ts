@@ -1,4 +1,5 @@
 import type { StatusId } from "@/lib/config/statuses";
+import type { FormatId } from "@arkaik/schema";
 import type { PlatformId } from "@/lib/config/platforms";
 import type { SpeciesId } from "@/lib/config/species";
 import type { RefType } from "@/lib/data/types";
@@ -6,6 +7,7 @@ import type { DecisionStatusId } from "@/lib/config/decision-statuses";
 import type { LucideIcon } from "lucide-react";
 import {
   Monitor,
+  Smartphone,
   Apple,
   Bot,
   Lightbulb, Compass, CircleDashed, CirclePlay, CircleFadingArrowUp,
@@ -56,6 +58,12 @@ export const PLATFORM_ICONS: Record<PlatformId, LucideIcon> = {
   web:     Monitor,
   ios:     Apple,
   android: Bot,
+};
+
+/** The screen formats of `web`. Beside each other they need telling apart, which the web glyph cannot do. */
+export const FORMAT_ICONS: Record<FormatId, LucideIcon> = {
+  mobile:  Smartphone,
+  desktop: Monitor,
 };
 
 /**

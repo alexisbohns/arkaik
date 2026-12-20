@@ -148,8 +148,8 @@ export default function ProjectDecisionsPage() {
         scope={scope}
         history
         onUpdate={handleNodeUpdate}
-        onScreenshot={async (op) => {
-          await applyMutations([op]);
+        onScreenshot={async (ops) => {
+          await applyMutations(ops);
         }}
       >
         <PageSurface

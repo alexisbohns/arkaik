@@ -62,7 +62,7 @@ interface MapDisplayOptions extends Record<string, unknown> {
 
 | Option | Default (listed first) | Alternative |
 |---|---|---|
-| `images` | `true` — the view's screenshot, falling back to `metadata.cover_url` | `false` — view cards carry no art |
+| `images` | `true` — the view's cover shot (`coverShotOf`: the first filled slot among those the view's product expects, tried in the view's own declared platform order with web expanding to mobile then desktop, else any other stored shot), falling back to `metadata.cover_url` | `false` — view cards carry no art |
 | `flow_platforms` | `rings` — the Pyramid's ring set, the global ring centering the flow's view count | `bars` — one stacked status gauge per platform |
 | `view_platforms` | `chips` — circular platform chips in the card footer | `rows` — a labelled line per platform with its status icon |
 | `minimap_color` | `status` — a minimap node's fill matches its card badge, the delivery reading | `species` — the fill names the node's kind instead |
@@ -273,7 +273,7 @@ The Overview answers *"where does this product stand?"* — a dashboard of pure 
 | Indicator | Rule |
 |---|---|
 | `unreachable-from-root` | Flow/view ids not reached by a **directed** BFS over `composes` edges (source → target) from `project.root_node_id`. Directed is the Journey's own traversal direction — an undirected walk would absolve an orphan flow that merely composes *into* reachable views (§ Orphans). Data models and API endpoints are out of scope (composes never reaches them). Unset or unresolvable root → zero findings, never an error — the § Subgraph Algorithm rule-4 posture |
-| `views-without-screenshot` | Views with no non-empty `metadata.platformScreenshots` value |
+| `views-without-screenshot` | Views with no filled screenshot slot. A slot is a known platform (`web`, `ios`, `android`) in `metadata.platformScreenshots`, or a known format (`mobile`, `desktop`) in `metadata.webFormatScreenshots`; it is filled by a non-empty string. Any one filled slot counts. A value under any other key (an unknown platform or format) is not a slot and does not count, and a missing format is the Screens map's concern, not health's |
 | `nodes-without-description` | Nodes whose `description` is absent or whitespace |
 | `disconnected-nodes` | Nodes appearing in no edge as source or target |
 | `open-backlog` | `computeBacklog(...).items.length` — journal ideas/requests not realized as snapshot nodes |

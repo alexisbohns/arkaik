@@ -17,8 +17,10 @@
 import { PLATFORMS, type PlatformId } from "@/lib/config/platforms";
 import type { Node, NodeMetadata } from "@/lib/data/types";
 import {
+  FORMAT_IDS,
   PRODUCT_MEMBERSHIP_SPECIES,
   productOf,
+  type FormatId,
   type ProductDefinition,
 } from "@arkaik/schema";
 
@@ -66,6 +68,12 @@ export interface ProductDraft {
   title: string;
   description?: string;
   platforms: PlatformId[];
+  /**
+   * The screen formats of `web` the product declares. Kept even while Web is
+   * unchecked, so ticking it again before saving brings the choice back; it is
+   * {@link upsertProduct} that decides whether it is stored.
+   */
+  webFormats: FormatId[];
 }
 
 /**
@@ -94,6 +102,17 @@ export function upsertProduct(
 
   if (description) next.description = description;
   else delete next.description;
+
+  // Formats exist on `web` only, and an empty list is no declaration at all:
+  // the key is removed rather than written as `[]`, so a product that never
+  // chose formats saves byte-for-byte as it always did. The existing definition
+  // was spread first, so a stored list has to be deleted, not just not-set.
+  // `?? []` because a draft built before formats existed has no such field.
+  const webFormats = next.platforms.includes("web")
+    ? FORMAT_IDS.filter((format) => (draft.webFormats ?? []).includes(format))
+    : [];
+  if (webFormats.length > 0) next.web_formats = webFormats;
+  else delete next.web_formats;
 
   if (!existing) return [...products, next];
 

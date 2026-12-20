@@ -38,14 +38,15 @@ import {
   getEditablePlatformStatuses,
   scopedRollupPlatforms,
 } from "@/lib/utils/platform-status";
-import type { ProductScope } from "@/lib/utils/product-scope";
+import { scopedProduct, type ProductScope } from "@/lib/utils/product-scope";
 import { withProductMembership } from "@/lib/utils/product-editing";
 import { acceptancesCovering, stakeEvidenceEventIds } from "@arkaik/schema";
 import { describeProductMembership, isMembershipSettled } from "@/lib/utils/product-membership";
-import type { PlatformScreenshotMetaMap } from "@arkaik/schema";
+import type { ShotSlot } from "@arkaik/schema";
 import { useScreenshotStaleness } from "@/lib/hooks/useScreenshotStaleness";
+import { useShotWrites } from "@/lib/hooks/useShotWrites";
 import { stalenessRelatedIds } from "@/lib/utils/screenshot-staleness";
-import type { ScreenshotPanelOp } from "@/lib/utils/screenshot-ops";
+import { panelShots, platformFieldsPatch, type ScreenshotPanelOp } from "@/lib/utils/screenshot-ops";
 import { computeNodeTimeline } from "@/lib/utils/journal";
 import { FeedRow } from "@/components/journal/FeedRow";
 import { describeJournalEvent, formatEventDate } from "@/components/journal/describe-event";
@@ -74,8 +75,8 @@ interface NodeDetailPanelProps {
   /** Platform tab the variants section opens on (e.g. the clicked Delivery item's platform). */
   initialPlatform?: PlatformId;
   onUpdate?: (id: string, patch: Partial<Omit<Node, "id" | "project_id">>) => Promise<void> | void;
-  /** Screenshot writes, as the op itself: the panel never patches `platformScreenshots` through `onUpdate`. */
-  onScreenshot?: (op: ScreenshotPanelOp) => Promise<void> | void;
+  /** Screenshot writes, as the ops themselves, one atomic batch per call: the panel never patches a stored shot through `onUpdate`. */
+  onScreenshot?: (ops: ScreenshotPanelOp[]) => Promise<void> | void;
   // No `onDelete` / `onDuplicate` here: the record's own actions render in
   // `NodeDetailPanelHeader`, which takes them directly. The body accepted
   // `onDelete` and discarded it with `void onDelete;` for as long as there was
@@ -99,7 +100,7 @@ interface NodeDetailPanelProps {
    * every line there read-only and drops the empty ones.
    */
   relations?: NodeRelations;
-  onZoomShot?: (node: Node, platform: PlatformId) => void;
+  onZoomShot?: (node: Node, slot: ShotSlot) => void;
   /**
    * Every finding in the project, denormalized once by `buildFindingRows` — the
    * Findings section picks out this node's own. The whole list rather than a
@@ -542,8 +543,8 @@ interface PlatformVariantsSectionProps {
   scope: ProductScope;
   initialPlatform?: PlatformId;
   onUpdate?: (id: string, patch: Partial<Omit<Node, "id" | "project_id">>) => Promise<void> | void;
-  onScreenshot?: (op: ScreenshotPanelOp) => Promise<void> | void;
-  onZoomShot?: (platform: PlatformId) => void;
+  onScreenshot?: (ops: ScreenshotPanelOp[]) => Promise<void> | void;
+  onZoomShot?: (slot: ShotSlot) => void;
   /**
    * Per platform, the covering acceptances whose moves stale this view's shot
    * (`stalenessRelatedIds`) — the same rule the Screens map applies, so the
@@ -570,43 +571,24 @@ function PlatformVariantsSection({
   const [notes, setNotes] = useState<Partial<Record<PlatformId, string>>>(rawNotes);
   const [statuses, setStatuses] = useState(rawStatuses);
   // Screenshots are READ straight off the node and never held in state here:
-  // they are written through `onScreenshot` as an op, and the op's result
-  // comes back through the cache. The notes and status patches below still
-  // spread the stored slot map so an edit round-trips it untouched — spread,
-  // not written: the one writer of `platformScreenshots` is the op.
+  // they are written through `onScreenshot` as ops, and the result comes back
+  // through the cache. A notes or status patch carries them through untouched
+  // (`platformFieldsPatch`): the one writer of a screenshot is the op.
   //
-  // `shotPending` holds every control while an op is in flight: a notes or
-  // status patch built from the pre-op `node.metadata` would hand `update_node`
-  // the old slot, and `update_node` replaces metadata wholesale, so the fresh
-  // shot would be overwritten before the cache ever showed it. The `notes` and
-  // `statuses` state seeded at mount is a pre-existing hazard of the same kind
-  // (a patch spreads whatever the closure holds) and is NOT fixed here.
-  const screenshots = (node.metadata?.platformScreenshots ?? {}) as Partial<Record<PlatformId, string>>;
-  const screenshotMeta = (node.metadata?.platformScreenshotMeta ?? {}) as PlatformScreenshotMetaMap;
-  const stale = useScreenshotStaleness(node.id, scope.platforms, screenshotMeta, staleRelatedIds);
-  const [shotPending, setShotPending] = useState(false);
-
-  async function runScreenshotOp(op: ScreenshotPanelOp) {
-    if (!onScreenshot) return;
-    setShotPending(true);
-    try {
-      await onScreenshot(op);
-    } finally {
-      setShotPending(false);
-    }
-  }
+  // The `notes` and `statuses` state seeded at mount is a pre-existing hazard of
+  // the kind `shotWrites.busy` guards against (a patch spreads whatever the
+  // closure holds) and is NOT fixed here.
+  const { slots, shots, screenshotMeta, unfiled } = useMemo(
+    () => panelShots(node, scope.platforms, scopedProduct(node, scope)),
+    [node, scope],
+  );
+  const stale = useScreenshotStaleness(node, screenshotMeta, staleRelatedIds);
+  const shotWrites = useShotWrites(node, onScreenshot);
 
   function handleNotesChange(platform: PlatformId, value: string) {
     const next = { ...notes, [platform]: value };
     setNotes(next);
-    onUpdate?.(node.id, {
-      metadata: {
-        ...node.metadata,
-        platformNotes: next,
-        platformStatuses: statuses,
-        platformScreenshots: node.metadata?.platformScreenshots,
-      },
-    });
+    onUpdate?.(node.id, platformFieldsPatch(node, { platformNotes: next, platformStatuses: statuses }));
   }
 
   function handleStatusChange(platform: PlatformId, value: StatusId | undefined) {
@@ -620,14 +602,7 @@ function PlatformVariantsSection({
       next = { ...statuses, [platform]: value };
     }
     setStatuses(next);
-    onUpdate?.(node.id, {
-      metadata: {
-        ...node.metadata,
-        platformStatuses: next,
-        platformNotes: notes,
-        platformScreenshots: node.metadata?.platformScreenshots,
-      },
-    });
+    onUpdate?.(node.id, platformFieldsPatch(node, { platformStatuses: next, platformNotes: notes }));
   }
 
   return (
@@ -651,30 +626,21 @@ function PlatformVariantsSection({
           platforms={scope.platforms}
           statuses={statuses}
           notes={notes}
-          screenshots={screenshots}
+          slots={slots}
+          shots={shots}
+          unfiled={unfiled}
           screenshotMeta={screenshotMeta}
           stale={stale}
-          busy={shotPending}
+          busy={shotWrites.busy}
           initialPlatform={initialPlatform}
           // Only with a save path. Passed unconditionally, these drew a live
           // status select and notes box on read-only surfaces (Design, the
           // quality pages) that changed on screen and never saved.
           onStatusChange={onUpdate ? handleStatusChange : undefined}
           onNotesChange={onUpdate ? handleNotesChange : undefined}
-          onRecordScreenshot={
-            onScreenshot
-              ? (platform, form, value) => {
-                  void runScreenshotOp({ op: "record_screenshot", node_id: node.id, platform, source: "manual", form, value });
-                }
-              : undefined
-          }
-          onRemoveScreenshot={
-            onScreenshot
-              ? (platform) => {
-                  void runScreenshotOp({ op: "remove_screenshot", node_id: node.id, platform });
-                }
-              : undefined
-          }
+          onRecordScreenshot={shotWrites.onRecordScreenshot}
+          onRemoveScreenshot={shotWrites.onRemoveScreenshot}
+          onFileShot={shotWrites.onFileShot}
           onZoomShot={onZoomShot}
         />
       </div>
@@ -1080,7 +1046,7 @@ export function NodeDetailPanel({
             initialPlatform={initialPlatform}
             onUpdate={onUpdate}
             onScreenshot={onScreenshot}
-            onZoomShot={onZoomShot ? (platform) => onZoomShot(node, platform) : undefined}
+            onZoomShot={onZoomShot ? (slot) => onZoomShot(node, slot) : undefined}
             staleRelatedIds={staleRelatedIds}
           />
         )}

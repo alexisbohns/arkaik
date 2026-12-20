@@ -142,6 +142,54 @@ test("upsertProduct orders platforms canonically and drops a blank description",
   assert.equal("description" in next[0], false);
 });
 
+test("upsertProduct stores web_formats in FORMAT_IDS order", () => {
+  const next = upsertProduct([], {
+    id: "x", title: "X", platforms: ["web", "ios"], webFormats: ["desktop", "mobile"],
+  });
+  assert.deepEqual(next[0].web_formats, ["mobile", "desktop"]);
+});
+
+test("upsertProduct stores a single format and drops duplicates", () => {
+  const next = upsertProduct([], {
+    id: "x", title: "X", platforms: ["web"], webFormats: ["desktop", "desktop"],
+  });
+  assert.deepEqual(next[0].web_formats, ["desktop"]);
+});
+
+test("upsertProduct writes no web_formats key when the list is empty", () => {
+  const next = upsertProduct([], { id: "x", title: "X", platforms: ["web"], webFormats: [] });
+  assert.equal("web_formats" in next[0], false);
+});
+
+test("upsertProduct writes no web_formats key when web is not selected", () => {
+  const next = upsertProduct([], {
+    id: "x", title: "X", platforms: ["ios"], webFormats: ["mobile", "desktop"],
+  });
+  assert.equal("web_formats" in next[0], false);
+});
+
+test("upsertProduct clears a stored web_formats when the draft drops it", () => {
+  // The existing definition is spread first, so a stored list survives unless removed.
+  const stored = [{ id: "app", title: "App", platforms: ["web"], web_formats: ["mobile"] }];
+  const emptied = upsertProduct(stored, { id: "app", title: "App", platforms: ["web"], webFormats: [] });
+  assert.equal("web_formats" in emptied[0], false);
+  const unwebbed = upsertProduct(stored, { id: "app", title: "App", platforms: ["ios"], webFormats: ["mobile"] });
+  assert.equal("web_formats" in unwebbed[0], false);
+});
+
+test("upsertProduct keeps root_node_id while it sets web_formats", () => {
+  const next = upsertProduct(PRODUCTS, {
+    id: "app", title: "The app", platforms: ["web"], webFormats: ["mobile"],
+  });
+  assert.equal(next[0].root_node_id, "F-onboarding");
+  assert.deepEqual(next[0].web_formats, ["mobile"]);
+});
+
+test("upsertProduct saves a draft with no webFormats exactly as before", () => {
+  const next = upsertProduct([], { id: "x", title: "X", platforms: ["web"] });
+  assert.deepEqual(next[0], { id: "x", title: "X", platforms: ["web"] });
+});
+
 test("upsertProduct replaces only the first of a duplicated id", () => {
   // resolveProducts is first-wins, so the first entry is the one the app sees
   // and the only one an edit can mean. The stale twin stays for the validator.

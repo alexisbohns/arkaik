@@ -96,6 +96,7 @@ export function JourneyCanvas({
         display,
         viewApiRelationsByViewId,
         nodeFindings,
+        scope,
         handlers,
       }),
     [
@@ -109,6 +110,7 @@ export function JourneyCanvas({
       handlers,
       nodeFindings,
       nodesById,
+      scope,
       viewApiRelationsByViewId,
     ],
   );

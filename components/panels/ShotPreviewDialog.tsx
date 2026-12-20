@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { screenshotHistory } from "@arkaik/schema";
+import { useEffect, useMemo, useState } from "react";
+import { screenshotHistory, shotAt, slotKeyOf, type ShotSlot } from "@arkaik/schema";
 import {
   Dialog,
   DialogClose,
@@ -10,15 +10,15 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  FORMAT_ICONS,
   PLATFORM_ICONS,
-  PLATFORM_LABELS,
   STATUS_ICONS,
   STATUS_STYLES,
   STATUS_LABELS,
 } from "@/components/graph/nodes/node-styles";
-import type { PlatformId } from "@/lib/config/platforms";
+import { platformLabel, slotLabel } from "@/lib/config/platforms";
 import type { StatusId } from "@/lib/config/statuses";
-import type { Node, PlatformScreenshotsMap, PlatformStatusMap, PlatformNotesMap } from "@/lib/data/types";
+import type { Node, PlatformStatusMap, PlatformNotesMap } from "@/lib/data/types";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 // The class only — these three are read-only display pairs, not form fields,
 // so they take the micro-label style without claiming to label a control.
@@ -27,64 +27,73 @@ import { Button } from "@/components/ui/button";
 import { GUARDED_HOTKEY, useShortcut } from "@/lib/hooks/useShortcut";
 import { useJournal } from "@/lib/hooks/useJournal";
 import { useProjectId } from "@/lib/hooks/useProjectId";
-import { formatShotDate } from "@/lib/utils/screenshot-ops";
+import { formatShotDate, UNFILED_SHOT } from "@/lib/utils/screenshot-ops";
 
 export interface ShotPreviewDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   node?: Node;
-  initialPlatform?: PlatformId;
+  /** What the dialog pages, in order (`previewSlots`): a filled slot is a picture, an empty one a dimmed tab. */
+  slots: ShotSlot[];
+  /** Opened on; absent, the first slot holding a shot. */
+  initialSlot?: ShotSlot;
+  /** The product declares web formats, so a plain web shot is an unfiled one. */
+  hasFormats?: boolean;
 }
+
+/** An empty slot list still needs something to stand on; nothing reads as a shot there. */
+const NO_SLOT: ShotSlot = { platform: "web", format: null };
 
 export function ShotPreviewDialog({
   open,
   onOpenChange,
   node,
-  initialPlatform,
+  slots,
+  initialSlot,
+  hasFormats = false,
 }: ShotPreviewDialogProps) {
-  const platforms = node?.platforms ?? [];
-  const screenshots: PlatformScreenshotsMap = (node?.metadata?.platformScreenshots as PlatformScreenshotsMap) ?? {};
   const platformStatuses: PlatformStatusMap = (node?.metadata?.platformStatuses as PlatformStatusMap) ?? {};
   const platformNotes: PlatformNotesMap = (node?.metadata?.platformNotes as PlatformNotesMap) ?? {};
 
-  // Platforms that actually have a screenshot
-  const platformsWithShots = platforms.filter((p) => screenshots[p]);
+  // Counted over the slots: a shot on a platform the node does not list is paged too.
+  const multi = new Set(slots.map((slot) => slot.platform)).size > 1;
+  const filled = node ? slots.filter((slot) => shotAt(node, slot) !== undefined) : [];
+  const opening = initialSlot ?? filled[0] ?? slots[0] ?? NO_SLOT;
 
-  const [activeTab, setActiveTab] = useState<PlatformId>(
-    initialPlatform ?? platformsWithShots[0] ?? platforms[0] ?? "web",
-  );
+  const [activeSlot, setActiveSlot] = useState<ShotSlot>(opening);
+  const activeKey = slotKeyOf(activeSlot);
 
-  // Reset active tab when dialog opens with a new node/platform
+  // Reset the active slot when the dialog opens on a new node or slot
+  const initialKey = initialSlot && slotKeyOf(initialSlot);
   useEffect(() => {
-    if (open) {
-      setActiveTab(
-        initialPlatform ?? platformsWithShots[0] ?? platforms[0] ?? "web",
-      );
-    }
+    if (open) setActiveSlot(opening);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, node?.id, initialPlatform]);
+  }, [open, node?.id, initialKey]);
 
-  const currentIndex = platformsWithShots.indexOf(activeTab);
+  const isUnfiled = (slot: ShotSlot) => hasFormats && slot.platform === "web" && slot.format === null;
+  const labelOf = (slot: ShotSlot) => (isUnfiled(slot) ? UNFILED_SHOT.label : slotLabel(slot, multi));
+  const iconOf = (slot: ShotSlot) => (slot.format === null ? PLATFORM_ICONS[slot.platform] : FORMAT_ICONS[slot.format]);
+  // A step may land on another format of the same platform.
+  const stepNoun = slots.some((slot) => slot.format !== null) ? "screenshot" : "platform";
 
-  const goToPrev = useCallback(() => {
-    if (platformsWithShots.length <= 1) return;
-    const prevIndex = currentIndex <= 0 ? platformsWithShots.length - 1 : currentIndex - 1;
-    setActiveTab(platformsWithShots[prevIndex]);
-  }, [currentIndex, platformsWithShots]);
+  const currentIndex = filled.findIndex((slot) => slotKeyOf(slot) === activeKey);
 
-  const goToNext = useCallback(() => {
-    if (platformsWithShots.length <= 1) return;
-    const nextIndex = currentIndex >= platformsWithShots.length - 1 ? 0 : currentIndex + 1;
-    setActiveTab(platformsWithShots[nextIndex]);
-  }, [currentIndex, platformsWithShots]);
+  /** Page the gallery by one, wrapping at both ends; from a slot with no shot, in to the near end. */
+  function step(by: 1 | -1) {
+    if (filled.length <= 1) return;
+    const from = currentIndex === -1 && by === -1 ? 0 : currentIndex;
+    setActiveSlot(filled[(from + by + filled.length) % filled.length]);
+  }
+  const goToPrev = () => step(-1);
+  const goToNext = () => step(1);
 
   /**
-   * Arrow keys page the **gallery** — the platforms that actually have a
+   * Arrow keys page the **gallery** — the slots that actually have a
    * screenshot — which is a different set from the tab strip's, and the reason
    * the two have to be kept apart now that the strip is real Radix tabs.
    *
    * Inside the strip, arrows belong to the WAI-ARIA tabs contract and Radix
-   * already handles them (roving tabindex over every platform, shot or not).
+   * already handles them (roving tabindex over every slot, shot or not).
    * These chords listen on `document`, so without the guard both would fire on one
    * keypress and the selection would jump two places at once. Everywhere else in
    * the dialog — the image, the close button, the dots — arrows still mean
@@ -113,20 +122,23 @@ export function ShotPreviewDialog({
     arrowOptions,
   );
 
-  const currentScreenshot = screenshots[activeTab];
-  const currentStatus = platformStatuses[activeTab] ?? node?.status ?? ("idea" as StatusId);
-  const currentNotes = platformNotes[activeTab] ?? "";
+  const currentScreenshot = node && shotAt(node, activeSlot);
+  // Status and notes belong to the platform: every web format shows the same ones.
+  // A platform the node does not list has a picture here, but no status of its own.
+  const listed = node?.platforms.includes(activeSlot.platform) ?? false;
+  const currentStatus = platformStatuses[activeSlot.platform] ?? node?.status ?? ("idea" as StatusId);
+  const currentNotes = platformNotes[activeSlot.platform] ?? "";
   const StatusIcon = STATUS_ICONS[currentStatus] ?? STATUS_ICONS.idea;
   const statusStyles = STATUS_STYLES[currentStatus] ?? STATUS_STYLES.idea;
 
   if (!node) return null;
 
-  const ActivePlatformIcon = PLATFORM_ICONS[activeTab];
+  const ActiveIcon = iconOf(activeSlot);
 
   /**
-   * The sidebar's per-platform readout — status and notes change with the
-   * selected platform, so this is what the tab strip actually controls and what
-   * `TabsContent` wraps when there is a strip at all.
+   * The sidebar's readout — status and notes change with the selected slot's
+   * platform, earlier shots with the slot itself, so this is what the tab strip
+   * actually controls and what `TabsContent` wraps when there is a strip at all.
    */
   const metadata = (
     <>
@@ -139,10 +151,14 @@ export function ShotPreviewDialog({
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
           <span className={FIELD_LABEL_CLASS}>Status</span>
-          <span className="inline-flex items-center gap-1.5 text-xs">
-            <StatusIcon className={`size-3.5 ${statusStyles.badge}`} />
-            {STATUS_LABELS[currentStatus]}
-          </span>
+          {listed ? (
+            <span className="inline-flex items-center gap-1.5 text-xs">
+              <StatusIcon className={`size-3.5 ${statusStyles.badge}`} />
+              {STATUS_LABELS[currentStatus]}
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground">Not on {platformLabel(activeSlot.platform)}</span>
+          )}
         </div>
       </div>
 
@@ -166,20 +182,20 @@ export function ShotPreviewDialog({
         </div>
       )}
 
-      <EarlierShots node={node} platform={activeTab} current={currentScreenshot} />
+      <EarlierShots node={node} slot={activeSlot} current={currentScreenshot} />
 
       {/* Gallery indicator */}
-      {platformsWithShots.length > 1 && (
+      {filled.length > 1 && (
         <div className="flex items-center justify-center gap-1.5 pt-2">
-          {platformsWithShots.map((p) => (
+          {filled.map((slot) => (
             <button
-              key={p}
+              key={slotKeyOf(slot)}
               type="button"
-              onClick={() => setActiveTab(p)}
+              onClick={() => setActiveSlot(slot)}
               className={`size-1.5 rounded-full transition-colors ${
-                p === activeTab ? "bg-foreground" : "bg-muted-foreground/30"
+                slotKeyOf(slot) === activeKey ? "bg-foreground" : "bg-muted-foreground/30"
               }`}
-              aria-label={`View ${PLATFORM_LABELS[p]} screenshot`}
+              aria-label={isUnfiled(slot) ? `View the ${UNFILED_SHOT.noun}` : `View ${labelOf(slot)} screenshot`}
             />
           ))}
         </div>
@@ -208,24 +224,24 @@ export function ShotPreviewDialog({
             {currentScreenshot ? (
               <img
                 src={currentScreenshot}
-                alt={`${node.title} — ${PLATFORM_LABELS[activeTab]} screenshot`}
+                alt={`${node.title} — ${isUnfiled(activeSlot) ? UNFILED_SHOT.noun : `${labelOf(activeSlot)} screenshot`}`}
                 className="max-h-[70vh] max-w-full object-contain rounded-md"
               />
             ) : (
               <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                <span className="text-sm">No screenshot for {PLATFORM_LABELS[activeTab]}</span>
+                <span className="text-sm">No screenshot for {labelOf(activeSlot)}</span>
               </div>
             )}
 
             {/* Prev/Next arrows */}
-            {platformsWithShots.length > 1 && (
+            {filled.length > 1 && (
               <>
                 <Button
                   variant="ghost"
                   size="icon"
                   className="absolute left-2 top-1/2 -translate-y-1/2 size-8 bg-background/80 backdrop-blur-sm cursor-pointer"
                   onClick={goToPrev}
-                  aria-label="Previous platform"
+                  aria-label={`Previous ${stepNoun}`}
                 >
                   <ChevronLeft className="size-4" />
                 </Button>
@@ -234,7 +250,7 @@ export function ShotPreviewDialog({
                   size="icon"
                   className="absolute right-2 top-1/2 -translate-y-1/2 size-8 bg-background/80 backdrop-blur-sm cursor-pointer"
                   onClick={goToNext}
-                  aria-label="Next platform"
+                  aria-label={`Next ${stepNoun}`}
                 >
                   <ChevronRight className="size-4" />
                 </Button>
@@ -244,11 +260,11 @@ export function ShotPreviewDialog({
 
           {/* Metadata sidebar */}
           <div className="flex flex-col w-full md:w-72 border-t md:border-t-0 md:border-l border-border bg-background overflow-y-auto">
-            {/* Header with active platform + close button */}
+            {/* Header with active slot + close button */}
             <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-border shrink-0">
               <span className="inline-flex items-center gap-2 text-sm font-medium">
-                <ActivePlatformIcon className="size-4" />
-                {PLATFORM_LABELS[activeTab]}
+                <ActiveIcon className="size-4" />
+                {labelOf(activeSlot)}
               </span>
               <DialogClose asChild>
                 <Button
@@ -262,42 +278,45 @@ export function ShotPreviewDialog({
               </DialogClose>
             </div>
 
-            {platforms.length > 1 ? (
+            {slots.length > 1 ? (
               // `contents` so the Radix root adds no box of its own: the strip
               // and the panel stay direct rows of the sidebar column they were
               // before, and only the roles and the keyboard change.
               <Tabs
                 variant="underline"
-                value={activeTab}
-                onValueChange={(value) => setActiveTab(value as PlatformId)}
+                value={activeKey}
+                onValueChange={(value) => {
+                  const slot = slots.find((candidate) => slotKeyOf(candidate) === value);
+                  if (slot) setActiveSlot(slot);
+                }}
                 className="contents"
               >
                 <TabsList className="shrink-0">
-                  {platforms.map((p) => {
-                    const PlatformIcon = PLATFORM_ICONS[p];
-                    const hasShot = Boolean(screenshots[p]);
+                  {slots.map((slot) => {
+                    const SlotIcon = iconOf(slot);
+                    const hasShot = shotAt(node, slot) !== undefined;
 
                     return (
                       <TabsTrigger
-                        key={p}
-                        value={p}
-                        // Dimmed, not disabled: a platform with no shot is still
+                        key={slotKeyOf(slot)}
+                        value={slotKeyOf(slot)}
+                        // Dimmed, not disabled: a slot with no shot is still
                         // worth opening — the panel then says so, and says what
                         // status and notes it has.
                         className={`flex-1 py-2 ${!hasShot ? "opacity-50" : ""}`}
                       >
-                        <PlatformIcon className="size-3.5" />
-                        {PLATFORM_LABELS[p]}
+                        <SlotIcon className="size-3.5" />
+                        {labelOf(slot)}
                       </TabsTrigger>
                     );
                   })}
                 </TabsList>
-                <TabsContent value={activeTab} className="flex flex-col gap-4 p-4">
+                <TabsContent value={activeKey} className="flex flex-col gap-4 p-4">
                   {metadata}
                 </TabsContent>
               </Tabs>
             ) : (
-              // One platform, so there is no strip — and no `TabsContent`
+              // One slot, so there is no strip — and no `TabsContent`
               // either, whose `aria-labelledby` would point at a tab that does
               // not exist.
               <div className="flex flex-col gap-4 p-4">{metadata}</div>
@@ -328,11 +347,11 @@ interface EarlierShot {
  */
 function EarlierShots({
   node,
-  platform,
+  slot,
   current,
 }: {
   node: Node;
-  platform: PlatformId;
+  slot: ShotSlot;
   current: string | undefined;
 }) {
   const projectId = useProjectId();
@@ -340,7 +359,7 @@ function EarlierShots({
 
   const earlier = useMemo<EarlierShot[]>(() => {
     const shots: EarlierShot[] = [];
-    for (const ev of screenshotHistory(journal, node.id, platform)) {
+    for (const ev of screenshotHistory(journal, node.id, slot.platform, slot.format ?? undefined)) {
       if (ev.type !== "screenshot.recorded" || ev.form !== "url") continue;
       const url = ev.url;
       if (typeof url !== "string" || url === current) continue;
@@ -349,7 +368,7 @@ function EarlierShots({
       shots.push({ id: ev.id, url, label: `${by} · ${formatShotDate(ev.ts) ?? "unknown date"}${commit}` });
     }
     return shots.reverse();
-  }, [journal, node.id, platform, current]);
+  }, [journal, node.id, slot, current]);
 
   if (earlier.length === 0) return null;
 

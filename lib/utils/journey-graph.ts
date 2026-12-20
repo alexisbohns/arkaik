@@ -1,6 +1,7 @@
 import type { Node, Edge } from "@xyflow/react";
 import {
   computeMapSubgraph,
+  coverShotOf,
   DEFAULT_MAP_DISPLAY,
   type MapDefinition,
   type ResolvedMapDisplay,
@@ -27,6 +28,7 @@ import {
   mapProductId,
   mapScopedNodes,
   resolveJourneyAnchorId,
+  scopedProduct,
   type ProductGraph,
   type ProductScope,
 } from "@/lib/utils/product-scope";
@@ -197,6 +199,14 @@ export interface JourneyGraphParams {
    * draws no badge — which stays the common case once a pack is pinned.
    */
   nodeFindings?: ReadonlyMap<string, NodeFindingSummary>;
+  /**
+   * The scope each view's own product is read through, for the screen formats its
+   * cover is picked from. Required, and nullable on purpose: a caller must say
+   * it has none (`null` reads every view against no product, which still finds
+   * any stored shot) — an optional field is how the canvas once dropped it
+   * without anyone noticing.
+   */
+  scope: ProductScope | null;
   handlers?: JourneyGraphHandlers;
 }
 
@@ -220,6 +230,7 @@ export function buildJourneyGraph(params: JourneyGraphParams): JourneyGraph {
     display,
     viewApiRelationsByViewId,
     nodeFindings,
+    scope,
     handlers = {},
   } = params;
 
@@ -294,7 +305,12 @@ export function buildJourneyGraph(params: JourneyGraphParams): JourneyGraph {
       baseData.apiOutbound = apiRelations.outbound;
       baseData.display = display;
       baseData.coverUrl = coverUrl;
-      baseData.platformScreenshots = metadata.platformScreenshots;
+      // The one answer to "which picture stands for this card": the card and the
+      // height estimate both read this field and nothing else, so they cannot
+      // disagree about whether an image is there. It falls back to any stored
+      // shot, so a view whose only shot sits on a platform its product no longer
+      // lists keeps its thumbnail.
+      baseData.shotUrl = coverShotOf(node, scope ? scopedProduct(node, scope) : null);
       if (handlers.onOpenDetails) baseData.onOpenDetails = () => handlers.onOpenDetails!(node);
       if (handlers.onZoomShot) baseData.onZoomShot = () => handlers.onZoomShot!(node);
     }
@@ -778,6 +794,8 @@ export function computeMapCounts(
     // making the count depend on a stored preference.
     display: DEFAULT_MAP_DISPLAY,
     viewApiRelationsByViewId: EMPTY_VIEW_API_RELATIONS,
+    // Counting draws no covers, so which product they would be read through is moot.
+    scope: null,
   });
   return { nodes: built.nodes.length, edges: built.edges.length };
 }

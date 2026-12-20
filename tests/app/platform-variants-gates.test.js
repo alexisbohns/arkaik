@@ -82,7 +82,8 @@ const controls = [
   {
     label: "the Remove button",
     handler: "onRemoveScreenshot",
-    find: (e) => e.tag === "Button" && attr(e.opening, "aria-label") === "Remove screenshot",
+    // `names.remove`: "Remove screenshot", plus the slot for a web format (screenshot-ops.test.js pins the words).
+    find: (e) => e.tag === "Button" && attr(e.opening, "aria-label") === "{names.remove}",
   },
   {
     label: "the drop zone",
@@ -98,6 +99,11 @@ const controls = [
     label: "the hidden file input",
     handler: "onRecordScreenshot",
     find: (e) => e.tag === "input" && attr(e.opening, "type") === "file",
+  },
+  {
+    label: "the “This is mobile / desktop” button",
+    handler: "onFileShot",
+    find: (e) => e.tag === "Button" && e.node.getText(source).includes("This is "),
   },
 ];
 
@@ -122,6 +128,95 @@ assert(
   all.some((e) => e.tag === "Textarea") && all.some((e) => e.tag === "Select"),
   "the notes and status controls still render",
 );
+
+// ─── one status and one note per platform, one shot area per slot ─────────────
+
+/** Every call to `name`. */
+function callsTo(name, node = source, out = []) {
+  if (ts.isCallExpression(node) && node.expression.getText(source) === name) out.push(node);
+  ts.forEachChild(node, (child) => {
+    callsTo(name, child, out);
+  });
+  return out;
+}
+
+/** The name of the function declaration `node` sits in, nearest first. */
+function enclosingFunctions(node) {
+  const names = [];
+  for (let p = node.parent; p; p = p.parent) if (ts.isFunctionDeclaration(p) && p.name) names.push(p.name.text);
+  return names;
+}
+
+/** What the nearest enclosing `.map(…)` callbacks iterate, as source text. */
+function mappedOver(node) {
+  const out = [];
+  for (let p = node.parent; p; p = p.parent) {
+    if (ts.isCallExpression(p) && ts.isPropertyAccessExpression(p.expression) && p.expression.name.text === "map") {
+      out.push(p.expression.expression.getText(source));
+    }
+  }
+  return out;
+}
+
+for (const [what, tag, fn] of [["status select", "Select", "statusSelect"], ["notes field", "Textarea", "notesField"]]) {
+  const drawn = all.filter((e) => e.tag === tag);
+  assert(drawn.length === 1 && enclosingFunctions(drawn[0].node)[0] === fn, `the ${what} is written once, in ${fn}`, `found ${drawn.length}`);
+  const calls = callsTo(fn);
+  const overPlatforms = calls.filter((call) => mappedOver(call).join() === "shown");
+  const single = calls.filter((call) => mappedOver(call).length === 0);
+  assert(
+    calls.length === 2 && overPlatforms.length === 1 && single.length === 1,
+    `one ${what} per platform of the menu, or one alone, never one per slot`,
+    calls.map((call) => mappedOver(call).join(" in ") || "(no map)").join("; "),
+  );
+}
+
+// Two drop zones sit side by side for a web product with formats. Each area owns its
+// draft, its drag state and its file input: a shared one would send a desktop file to mobile.
+for (const { label, find } of controls.slice(0, 4)) {
+  const owner = all.filter(find).map((e) => enclosingFunctions(e.node).at(-1));
+  assert(owner.length === 1 && owner[0] === "ShotArea", `${label} belongs to ShotArea, one per slot`, owner.join());
+}
+{
+  const states = callsTo("useState").concat(callsTo("useRef"));
+  const owned = states.filter((call) => enclosingFunctions(call).at(-1) === "ShotArea").map((call) => call.parent.name.getText(source));
+  assert(
+    ["[urlDraft, setUrlDraft]", "[dragOver, setDragOver]", "fileInputRef"].every((name) => owned.includes(name)),
+    "the URL draft, the drag state and the file input are ShotArea's own",
+    owned.join(", "),
+  );
+}
+
+// ─── the two sections that mount it ───────────────────────────────────────────
+
+for (const name of ["NodeDetailPanel.tsx", "AcceptancePlatformsSection.tsx"]) {
+  const text = fs.readFileSync(path.join(path.dirname(FILE), name), "utf8");
+  assert(text.includes("platformFieldsPatch("), `${name}: a status or notes edit goes through platformFieldsPatch, which keeps every stored shot`);
+  assert(!/(platformScreenshots|webFormatScreenshots)\w*\s*:/.test(text), `${name}: no metadata patch writes a screenshot`);
+}
+
+{
+  const text = fs.readFileSync(path.join(path.dirname(FILE), "AcceptancePlatformsSection.tsx"), "utf8");
+  assert(
+    /buildProductGraph\(allNodes, allEdges\)/.test(text) && /scopedProduct\(node, scope, graph\)/.test(text),
+    "an acceptance's product is read with the graph, so one that stores none answers to what it covers",
+  );
+  assert(/multiPlatform: scope\.isMultiPlatform/.test(text), "read-only notes name a format's platform only when the scope has several");
+}
+
+// A refused write must not look like one that worked: the draft clears, and focus
+// moves to the filled slot, only on the answer.
+assert(/if \(await onRecordScreenshot\(slot, "url", value\)\) setUrlDraft\(""\);/.test(source.text), "the URL draft clears only once the shot is recorded");
+assert(/const filed = await onFileShot\(format\);/.test(source.text), "after filing, focus follows the result");
+{
+  const file = all.find(controls[4].find);
+  assert(attr(file.opening, "aria-describedby") !== undefined && attr(file.opening, "title") !== undefined, "a filing button that is off says why in its title and in a described text");
+}
+
+// The wording of an unfiled shot lives beside `shotControlNames`.
+for (const name of ["PlatformVariants.tsx", "AcceptancePlatformsSection.tsx", "ShotPreviewDialog.tsx"]) {
+  assert(!/no format yet/i.test(fs.readFileSync(path.join(path.dirname(FILE), name), "utf8")), `${name} takes the unfiled wording from UNFILED_SHOT`);
+}
 
 if (failures > 0) {
   console.log(`\n${failures} failure(s)`);

@@ -31,12 +31,13 @@ import {
   ShieldCheck,
   Radar,
 } from "lucide-react";
-import { VALUE_CONTRIBUTION_SET } from "@arkaik/schema";
+import { isFormatId, VALUE_CONTRIBUTION_SET } from "@arkaik/schema";
 import type { JournalEvent, Node } from "@/lib/data/types";
 import { SPECIES } from "@/lib/config/species";
 import { STATUSES } from "@/lib/config/statuses";
 import { EDGE_TYPES } from "@/lib/config/edge-types";
 import { DECISION_STATUSES } from "@/lib/config/decision-statuses";
+import { slotLabel } from "@/lib/config/platforms";
 import { PLATFORM_LABELS } from "@/components/graph/nodes/node-styles";
 import { describeAuditCompleted } from "@/lib/utils/quality";
 
@@ -91,6 +92,20 @@ function resolveTitle(id: unknown, nodesById?: ReadonlyMap<string, Pick<Node, "t
   const nodeId = str(id);
   if (nodeId === undefined) return "?";
   return nodesById?.get(nodeId)?.title ?? nodeId;
+}
+
+/**
+ * The slot a `screenshot.*` event names: the platform, and its web format when
+ * the event carries one. Both are read as stored, so an unknown format is shown
+ * rather than dropped, and one that is not a word leaves the platform alone.
+ */
+function shotSlotName(event: JournalEvent): string {
+  const platform = str(event.platform);
+  if (!platform) return "?";
+  const format = str(event.format);
+  if (platform === "web" && isFormatId(format)) return slotLabel({ platform, format }, true);
+  const where = PLATFORM_LABEL[platform] ?? platform;
+  return format ? `${where} ${format}` : where;
 }
 
 /**
@@ -250,19 +265,15 @@ export function describeJournalEvent(
       return { icon, text: `Positioning saved: ${count} element${count === 1 ? "" : "s"}`, meta: set?.status === undefined || set.status === "active" ? "active" : "draft" };
     }
     case "screenshot.recorded": {
-      const platform = str(event.platform);
-      const where = platform ? PLATFORM_LABELS[platform as keyof typeof PLATFORM_LABELS] ?? platform : "?";
       const source = str(event.source);
       return {
         icon,
-        text: `${resolveTitle(event.node_id, nodesById)}: ${where} screenshot recorded`,
+        text: `${resolveTitle(event.node_id, nodesById)}: ${shotSlotName(event)} screenshot recorded`,
         meta: source === "manual" ? "by hand" : source,
       };
     }
     case "screenshot.removed": {
-      const platform = str(event.platform);
-      const where = platform ? PLATFORM_LABELS[platform as keyof typeof PLATFORM_LABELS] ?? platform : "?";
-      return { icon, text: `${resolveTitle(event.node_id, nodesById)}: ${where} screenshot removed` };
+      return { icon, text: `${resolveTitle(event.node_id, nodesById)}: ${shotSlotName(event)} screenshot removed` };
     }
     default:
       // Unknown type — forward-compatible: render the raw type rather than erroring.
