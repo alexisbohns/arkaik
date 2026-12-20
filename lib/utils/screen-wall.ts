@@ -1,11 +1,23 @@
-import { resolvePlatformStatus, type MapDefinition } from "@arkaik/schema";
-import { PLATFORMS, platformLabel, type PlatformId } from "@/lib/config/platforms";
+import {
+  FORMAT_IDS,
+  parseSlotKey,
+  productWebFormats,
+  resolvePlatformStatus,
+  shotAt,
+  shotSlotsOf,
+  slotKeyOf,
+  type MapDefinition,
+  type PlatformScreenshotMeta,
+  type ShotSlot,
+  type ShotSlotKey,
+} from "@arkaik/schema";
+import { PLATFORMS, platformLabel, slotLabel, type PlatformId } from "@/lib/config/platforms";
 import { STATUSES, type StatusId } from "@/lib/config/statuses";
 import type { Edge as DataEdge, JournalEvent, Node as DataNode, PlaylistEntry, Project } from "@/lib/data/types";
 import { createVisualNodeId } from "@/lib/utils/graph-build";
 import { resolveJourneySelection } from "@/lib/utils/journey-graph";
 import { getEffectivePlatformStatuses } from "@/lib/utils/platform-status";
-import { scopedPlatforms, type ProductGraph, type ProductScope } from "@/lib/utils/product-scope";
+import { scopedProduct, type ProductGraph, type ProductScope } from "@/lib/utils/product-scope";
 import { staleReasons, stalenessRelatedIds } from "@/lib/utils/screenshot-staleness";
 
 /**
@@ -28,7 +40,8 @@ export interface WallInput {
   graph: ProductGraph;
 }
 
-export type WallLens = PlatformId | "side";
+/** One slot (a platform, or one format of web), or every slot side by side. */
+export type WallLens = ShotSlotKey | "side";
 
 export type ShotState =
   | "live-current" // live, a shot, not stale
@@ -68,9 +81,12 @@ export interface LiveProof {
 }
 
 export interface PlatformCell {
+  /** The platform the slot belongs to; status, staleness events and live proof are read per platform. */
   platform: PlatformId;
+  /** The slot this cell is: `platform`, or `web:<format>`. */
+  slot: ShotSlotKey;
   state: ShotState;
-  /** Effective status; null when the platform is listed but nothing gives it one. */
+  /** Effective status — the platform's, shared by every slot of it; null when the platform is listed but nothing gives it one. */
   status: StatusId | null;
   /** Present whenever the slot holds a value, whatever the state. */
   shot: WallShot | null;
@@ -91,8 +107,8 @@ export interface WallTouch {
 export interface WallScreen {
   viewId: string;
   title: string;
-  /** One per platform in wall.platforms. */
-  cells: Partial<Record<PlatformId, PlatformCell>>;
+  /** One per slot in wall.slots. */
+  cells: Partial<Record<ShotSlotKey, PlatformCell>>;
   /** Endpoints first, then models; each by title. */
   touches: WallTouch[];
   /** Strip ids the view appears in, in strip order. */
@@ -119,19 +135,27 @@ export interface WallStrip {
 export interface Wall {
   strips: WallStrip[];
   screens: ReadonlyMap<string, WallScreen>;
-  /** The scope's menu, in PLATFORMS order: the lens options and the side-by-side rows. */
+  /** The scope's platforms, in PLATFORMS order: what status is read per. */
   platforms: PlatformId[];
+  /**
+   * The scope's screenshot slots: `platforms`, with `web` replaced by its
+   * formats (mobile, then desktop) where products in scope declare them, and
+   * kept as plain `web` too when a web view in scope has no formats. The lens
+   * options and the side-by-side rows.
+   */
+  slots: ShotSlotKey[];
   /** "nothing": no flow and no view in scope. "no-flows": views but no flow. */
   empty: "nothing" | "no-flows" | null;
-  /** True when any screen has any shot on any platform. */
+  /** True when any screen has any shot in any slot. */
   anyShot: boolean;
 }
 
 export interface StripCounts {
   /** Distinct views in the strip. */
   views: number;
+  /** Per platform, once however many of its slots the lens shows: a view is `on` when any of them is not absent. */
   perPlatform: Partial<Record<PlatformId, { on: number; live: number }>>;
-  /** Distinct (view, lens platform) pairs. */
+  /** Distinct (view, lens slot) pairs. */
   stale: number;
   noShot: number;
 }
@@ -206,9 +230,35 @@ export function buildWall(input: WallInput): Wall {
   // Touches are scoped like the views and flows: only a node the scope keeps
   // can be a chip, or a chip would open a panel the scope hides.
   const inScope = new Set(candidates.map((candidate) => candidate.id));
-  const screens = buildScreens(input, viewsById, strips, platforms, inScope);
+  const slots = slotMenu(platforms, scope, viewsById.values());
+  const screens = buildScreens(input, viewsById, strips, slots, inScope);
   const anyShot = [...screens.values()].some((screen) => Object.values(screen.cells).some((cell) => cell?.shot));
-  return { strips, screens, platforms, empty, anyShot };
+  return { strips, screens, platforms, slots, empty, anyShot };
+}
+
+/**
+ * The slot menu: `platforms`, with `web` replaced by the union of the formats
+ * of the products in scope (`scope.product`, else every product), in
+ * `FORMAT_IDS` order. Plain `web` goes first when that union is empty, or when
+ * some web view in scope resolves to no formats — its shot has to live somewhere.
+ */
+function slotMenu(platforms: readonly PlatformId[], scope: ProductScope, views: Iterable<DataNode>): ShotSlotKey[] {
+  if (!platforms.includes("web")) return [...platforms];
+  const products = scope.product ? [scope.product] : [...scope.productsById.values()];
+  const declared = new Set(products.flatMap((product) => productWebFormats(product)));
+  const formats = FORMAT_IDS.filter((format) => declared.has(format));
+  let needsPlain = formats.length === 0;
+  if (!needsPlain) {
+    for (const viewNode of views) {
+      if (shotSlotsOf(viewNode, scopedProduct(viewNode, scope)).some((slot) => slot.platform === "web" && slot.format === null)) {
+        needsPlain = true;
+        break;
+      }
+    }
+  }
+  return platforms.flatMap((platform): ShotSlotKey[] =>
+    platform === "web" ? [...(needsPlain ? (["web"] as const) : []), ...formats.map((format) => `web:${format}` as const)] : [platform],
+  );
 }
 
 /** Every frame id showing the view, strip order then item order; [] if none. */
@@ -349,12 +399,12 @@ function viewIdsOf(items: readonly WallItem[]): string[] {
   return ids;
 }
 
-/** One screen per scoped view, in snapshot order, with a cell per wall platform. */
+/** One screen per scoped view, in snapshot order, with a cell per wall slot. */
 function buildScreens(
   input: WallInput,
   viewsById: ReadonlyMap<string, DataNode>,
   strips: readonly WallStrip[],
-  platforms: readonly PlatformId[],
+  slots: readonly ShotSlotKey[],
   inScope: ReadonlySet<string>,
 ): Map<string, WallScreen> {
   const touchesByView = indexTouches(input.nodes, input.edges, inScope);
@@ -367,14 +417,17 @@ function buildScreens(
     // covering acceptances and the covers edges that point at it — the same
     // answer as the whole snapshot, without scanning it once per view.
     const statuses = getEffectivePlatformStatuses(viewNode, covering, coversByTarget.get(viewNode.id) ?? []);
-    const onPlatforms = scopedPlatforms(viewNode, input.scope);
-    const cells: Partial<Record<PlatformId, PlatformCell>> = {};
-    for (const platform of platforms) {
-      cells[platform] = cellOf(viewNode, platform, {
-        on: onPlatforms.includes(platform),
-        status: statuses[platform] ?? null,
-        related: stalenessRelatedIds(covering, platform),
-        deciding: covering.filter((ac) => resolvePlatformStatus(ac, platform) === "live").map((ac) => ac.id),
+    // The slots the view is expected to have a shot in, under its own product.
+    const expected = new Set<ShotSlotKey>(shotSlotsOf(viewNode, scopedProduct(viewNode, input.scope)).map(slotKeyOf));
+    const cells: Partial<Record<ShotSlotKey, PlatformCell>> = {};
+    for (const key of slots) {
+      const slot = parseSlotKey(key);
+      if (!slot) continue;
+      cells[key] = cellOf(viewNode, slot, {
+        on: expected.has(key),
+        status: statuses[slot.platform] ?? null,
+        related: stalenessRelatedIds(covering, slot.platform),
+        deciding: covering.filter((ac) => resolvePlatformStatus(ac, slot.platform) === "live").map((ac) => ac.id),
         journal,
       });
     }
@@ -491,7 +544,7 @@ function indexCovering(
 }
 
 interface CellContext {
-  /** The platform is in `scopedPlatforms(view, scope)`. */
+  /** The slot is in `shotSlotsOf(view, scopedProduct(view, scope))`. */
   on: boolean;
   status: StatusId | null;
   /** The covering acceptances that list the platform. */
@@ -501,13 +554,27 @@ interface CellContext {
   journal: JournalIndex;
 }
 
-/** The state truth table (spec § State truth table) for one view on one platform. */
-function cellOf(viewNode: DataNode, platform: PlatformId, context: CellContext): PlatformCell {
+/** The provenance stored for a slot: the platform's own map, or the web format map. */
+function slotMetaOf(viewNode: DataNode, slot: ShotSlot): PlatformScreenshotMeta | undefined {
+  const meta =
+    slot.format === null
+      ? viewNode.metadata?.platformScreenshotMeta?.[slot.platform]
+      : viewNode.metadata?.webFormatScreenshotMeta?.[slot.format];
+  return typeof meta === "object" && meta !== null ? meta : undefined;
+}
+
+/**
+ * The state truth table (spec § State truth table) for one view in one slot.
+ * The shot and its staleness are the slot's own; status, the events that make
+ * a shot stale and the live proof are the platform's.
+ */
+function cellOf(viewNode: DataNode, slot: ShotSlot, context: CellContext): PlatformCell {
   const { on, status, related, deciding, journal } = context;
-  const value = viewNode.metadata?.platformScreenshots?.[platform];
-  const meta = viewNode.metadata?.platformScreenshotMeta?.[platform];
-  const shot = typeof value === "string" && value !== "" ? shotOf(value, meta) : null;
-  const base = { platform, status, shot, staleBecause: [] as StaleReason[], proof: null };
+  const { platform } = slot;
+  const value = shotAt(viewNode, slot);
+  const meta = slotMetaOf(viewNode, slot);
+  const shot = value !== undefined ? shotOf(value, meta) : null;
+  const base = { platform, slot: slotKeyOf(slot), status, shot, staleBecause: [] as StaleReason[], proof: null };
 
   if (!on) return { ...base, state: "absent" };
   if (status !== "live") return { ...base, state: "not-live" };
@@ -633,9 +700,9 @@ function evidenceOf(ev: JournalEvent | null): Omit<LiveProof, "kind"> {
 
 /* --- Counts, gaps, lens (spec § Counts and gaps) -------------------------- */
 
-/** [lens] for a platform lens; wall.platforms for "side". */
-export function lensPlatforms(wall: Wall, lens: WallLens): PlatformId[] {
-  return lens === "side" ? [...wall.platforms] : [lens];
+/** [lens] for a slot lens; wall.slots for "side". */
+export function lensSlots(wall: Wall, lens: WallLens): ShotSlotKey[] {
+  return lens === "side" ? [...wall.slots] : [lens];
 }
 
 /** A gap: live with a stale shot, or live with no shot. */
@@ -646,36 +713,54 @@ export function isGapCell(cell: PlatformCell): boolean {
 export function isGapFrame(wall: Wall, viewId: string, lens: WallLens): boolean {
   const screen = wall.screens.get(viewId);
   if (!screen) return false;
-  return lensPlatforms(wall, lens).some((platform) => {
-    const cell = screen.cells[platform];
+  return lensSlots(wall, lens).some((slot) => {
+    const cell = screen.cells[slot];
     return cell !== undefined && isGapCell(cell);
   });
 }
 
-/** Distinct (view, lens platform) pairs that are gaps, over the whole wall. */
+/** Distinct (view, lens slot) pairs that are gaps, over the whole wall. */
 export function gapCount(wall: Wall, lens: WallLens): number {
   let count = 0;
   for (const screen of wall.screens.values()) {
-    for (const platform of lensPlatforms(wall, lens)) {
-      const cell = screen.cells[platform];
+    for (const slot of lensSlots(wall, lens)) {
+      const cell = screen.cells[slot];
       if (cell !== undefined && isGapCell(cell)) count += 1;
     }
   }
   return count;
 }
 
+/** The distinct platforms of the lens's slots, in slot order. */
+function lensPlatformsOf(wall: Wall, lens: WallLens): PlatformId[] {
+  const platforms: PlatformId[] = [];
+  for (const key of lensSlots(wall, lens)) {
+    const platform = parseSlotKey(key)?.platform;
+    if (platform !== undefined && !platforms.includes(platform)) platforms.push(platform);
+  }
+  return platforms;
+}
+
 export function countStrip(wall: Wall, strip: WallStrip, lens: WallLens): StripCounts {
   const counts: StripCounts = { views: strip.viewIds.length, perPlatform: {}, stale: 0, noShot: 0 };
-  for (const platform of lensPlatforms(wall, lens)) {
+  const slots = lensSlots(wall, lens);
+  for (const platform of lensPlatformsOf(wall, lens)) {
     const tally = { on: 0, live: 0 };
     for (const viewId of strip.viewIds) {
-      const cell = wall.screens.get(viewId)?.cells[platform];
-      if (!cell || cell.state === "absent") continue;
+      const screen = wall.screens.get(viewId);
+      // Status is the platform's, so a view is on (and live) once per platform, however many of its slots show.
+      const cells = slots.flatMap((slot) => {
+        const cell = screen?.cells[slot];
+        return cell !== undefined && cell.platform === platform && cell.state !== "absent" ? [cell] : [];
+      });
+      if (cells.length === 0) continue;
       tally.on += 1;
-      if (cell.state === "not-live") continue;
+      if (cells.every((cell) => cell.state === "not-live")) continue;
       tally.live += 1;
-      if (cell.state === "live-stale") counts.stale += 1;
-      if (cell.state === "live-no-shot") counts.noShot += 1;
+      for (const cell of cells) {
+        if (cell.state === "live-stale") counts.stale += 1;
+        if (cell.state === "live-no-shot") counts.noShot += 1;
+      }
     }
     counts.perPlatform[platform] = tally;
   }
@@ -683,13 +768,28 @@ export function countStrip(wall: Wall, strip: WallStrip, lens: WallLens): StripC
 }
 
 /**
- * The lens to render: with fewer than two platforms, the only one (web for an
+ * The lens to render: with fewer than two slots, the only one (web for an
  * empty menu); otherwise the stored lens when the wall has it, else the first.
  */
 export function resolveLens(stored: WallLens | null, wall: Wall): WallLens {
-  if (wall.platforms.length < 2) return wall.platforms[0] ?? "web";
-  if (stored === "side" || (stored !== null && wall.platforms.includes(stored))) return stored;
-  return wall.platforms[0];
+  if (wall.slots.length < 2) return wall.slots[0] ?? "web";
+  if (stored === "side" || (stored !== null && wall.slots.includes(stored))) return stored;
+  return wall.slots[0];
+}
+
+/**
+ * What pressing a platform's key does to the lens. A platform with one slot
+ * toggles: pressed on its slot goes side by side, anything else selects it. A
+ * platform with several steps through them in order — the first from side by
+ * side (or from a slot of another platform), each next, then back to side by
+ * side. A platform with no slot in the wall leaves the lens as it is.
+ */
+export function slotLens(wall: Wall, current: WallLens, platform: PlatformId): WallLens {
+  const own = wall.slots.filter((key) => parseSlotKey(key)?.platform === platform);
+  if (own.length === 0) return current;
+  if (own.length === 1) return current === own[0] ? "side" : own[0];
+  const at = current === "side" ? -1 : own.indexOf(current);
+  return at + 1 < own.length ? own[at + 1] : "side";
 }
 
 /** The truth table's side-by-side word: "Live" | "Stale" | "No shot" | "Unset" | "Absent" | a status label. */
@@ -708,14 +808,19 @@ export function cellWord(cell: PlatformCell): string {
   }
 }
 
-/** R9 header text: "3/5 live on iOS · 1 stale · 2 without a shot", or "Web 3/5 · iOS 4/5 · …" for "side". */
+/**
+ * R9 header text: "3/5 live on iOS · 1 stale · 2 without a shot", or "Web 3/5 · iOS 4/5 · …"
+ * for "side". A lone slot reads by its own name — "Mobile", or "Web mobile" once other platforms
+ * are in scope; side by side names platforms, since a slot is not a status.
+ */
 export function stripCountsLine(wall: Wall, strip: WallStrip, lens: WallLens): string {
   const counts = countStrip(wall, strip, lens);
   const tally = (platform: PlatformId) => counts.perPlatform[platform] ?? { on: 0, live: 0 };
+  const slot = lens === "side" ? null : parseSlotKey(lens);
   const parts =
-    lens === "side"
-      ? lensPlatforms(wall, lens).map((platform) => `${platformLabel(platform)} ${tally(platform).live}/${tally(platform).on}`)
-      : [`${tally(lens).live}/${tally(lens).on} live on ${platformLabel(lens)}`];
+    slot === null
+      ? lensPlatformsOf(wall, lens).map((platform) => `${platformLabel(platform)} ${tally(platform).live}/${tally(platform).on}`)
+      : [`${tally(slot.platform).live}/${tally(slot.platform).on} live on ${slotLabel(slot, wall.platforms.length > 1)}`];
   if (counts.stale > 0) parts.push(`${counts.stale} stale`);
   if (counts.noShot > 0) parts.push(`${counts.noShot} without a shot`);
   return parts.join(" · ");
