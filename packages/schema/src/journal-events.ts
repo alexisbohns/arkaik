@@ -189,12 +189,25 @@ export const RefStatusChangedEventSchema = z
   })
   .catchall(z.unknown());
 
+/**
+ * The `web` screen format a screenshot event is about (docs/spec/journal.md).
+ * Deliberately `unknown`, not the format enum: an event naming a format this
+ * build does not know must still parse and keep its value, because the journal
+ * is append-only and a newer writer's event must survive an older reader. The
+ * reducers in screenshots.ts are what treat such an event as belonging to no slot.
+ */
+const screenshotFormat = z.unknown().optional().meta({
+  description:
+    "The web screen format (mobile, desktop) the shot is of; absent is the plain platform slot. Only web has formats. An unknown value is kept, and the event belongs to no slot.",
+});
+
 export const ScreenshotRecordedEventSchema = z
   .object({
     ...envelope,
     type: z.literal("screenshot.recorded"),
     node_id: z.string(),
     platform: PlatformSchema,
+    format: screenshotFormat,
     source: z.enum(SCREENSHOT_SOURCES),
     form: z.enum(SCREENSHOT_FORMS),
     url: z.string().optional(),
@@ -205,7 +218,13 @@ export const ScreenshotRecordedEventSchema = z
   .catchall(z.unknown());
 
 export const ScreenshotRemovedEventSchema = z
-  .object({ ...envelope, type: z.literal("screenshot.removed"), node_id: z.string(), platform: PlatformSchema })
+  .object({
+    ...envelope,
+    type: z.literal("screenshot.removed"),
+    node_id: z.string(),
+    platform: PlatformSchema,
+    format: screenshotFormat,
+  })
   .catchall(z.unknown());
 
 /**

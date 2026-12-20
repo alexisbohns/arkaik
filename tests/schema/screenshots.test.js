@@ -59,6 +59,21 @@ check("screenshot.removed is in the known vocabulary", JOURNAL_EVENT_TYPES.inclu
   check("a non-integer order is refused by the event schema", threw);
 }
 {
+  // `format` is described on the schema but never made strict: the journal is append-only, so an event naming a format this build does not know has to keep parsing.
+  const known = makeEvent("screenshot.recorded", { node_id: "V-home", platform: "web", format: "mobile", source: "manual", form: "data" });
+  check("a screenshot.recorded with a known format keeps it", known.format === "mobile", JSON.stringify(known));
+  const unknown = makeEvent("screenshot.recorded", { node_id: "V-home", platform: "web", format: "tablet", source: "manual", form: "data" });
+  check("a screenshot.recorded with an unknown format still parses and keeps it", unknown.format === "tablet", JSON.stringify(unknown));
+  const onIos = makeEvent("screenshot.recorded", { node_id: "V-home", platform: "ios", format: "mobile", source: "manual", form: "data" });
+  check("a screenshot.recorded with a format on another platform still parses and keeps it", onIos.platform === "ios" && onIos.format === "mobile", JSON.stringify(onIos));
+  const removed = makeEvent("screenshot.removed", { node_id: "V-home", platform: "web", format: "tablet" });
+  check("a screenshot.removed with an unknown format still parses and keeps it", removed.format === "tablet", JSON.stringify(removed));
+  const plain = makeEvent("screenshot.removed", { node_id: "V-home", platform: "web" });
+  check("a screenshot.removed without a format gains no format key", !("format" in plain), JSON.stringify(plain));
+  const plainRec = makeEvent("screenshot.recorded", { node_id: "V-home", platform: "web", source: "manual", form: "data" });
+  check("a screenshot.recorded without a format gains no format key", !("format" in plainRec), JSON.stringify(plainRec));
+}
+{
   const ev = makeEvent("screenshot.removed", { node_id: "V-home", platform: "android" });
   check("screenshot.removed validates", ev.type === "screenshot.removed" && ev.platform === "android");
 }
